@@ -658,7 +658,7 @@ export function DayPage({ date }: { date: string }) {
             <input type="checkbox" checked={hideAPourvoir} onChange={(e) => setHideAPourvoir(e.target.checked)} /> Masquer la colonne « À pourvoir »
           </label>
           {hideAPourvoir && deficits.some((d) => d.mandatory) && <div className="issue warning">Des missions obligatoires sont non couvertes : elles n’apparaîtront pas sur l’impression.</div>}
-          <p className="muted">Format A4 paysage recommandé, fond blanc.</p>
+          <p className="muted">Format A4, fond blanc ; choisir « Paysage » dans la fenêtre d’impression si le planning compte beaucoup de colonnes.</p>
         </Dialog>
       )}
     </div>

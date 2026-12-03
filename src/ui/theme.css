@@ -155,7 +155,7 @@ table.simple input, table.simple select { max-width: 100%; }
 
 /* ---- Impression : fond blanc, mêmes données ---- */
 @media print {
-  @page { size: A4 portrait; margin: 8mm; }
+  @page { size: A4; margin: 8mm; }
   body { background: #fff; color: #000; }
   .topbar, .toolbar, .demo-banner, .side, .noprint, .toast, .overlay { display: none !important; }
   main { padding: 0; }
