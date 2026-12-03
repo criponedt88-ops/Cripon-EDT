@@ -18,7 +18,7 @@ const show = !!process.env.SHOW_PRIVATE;
 describe.skipIf(files.length === 0)('génération sur plannings réels (local uniquement)', () => {
   it('absence d’un AED chaque jour : solution valide', async () => {
     const highs = await loadHighs();
-    let people: Person[] = [];
+    const people: Person[] = [];
     const templates: DayTemplate[] = [];
     for (const f of files) {
       const res = normalizeDocument(await readDocx(readFileSync(join(DIR, f))), f, people);

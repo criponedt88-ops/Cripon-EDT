@@ -431,9 +431,9 @@ function RulesTab() {
   const [r, setR] = useState<RuleSettings>(app.rules);
   useEffect(() => setR(app.rules), [app.rules]);
   const num = (k: keyof RuleSettings, label: string, help: string, min = 0, max = 600) => (
-    <label className="col" key={k}>
+    <label className="field" key={k}>
       <span>
-        {label} <span className="muted">— {help}</span>
+        {label} {help && <span className="muted">— {help}</span>}
       </span>
       <input type="number" min={min} max={max} value={r[k] as number} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} style={{ width: 100 }} />
     </label>
@@ -449,7 +449,7 @@ function RulesTab() {
     }
   };
   return (
-    <div className="panel col" style={{ gap: 12 }}>
+    <div className="panel col" style={{ gap: 12, alignItems: 'stretch' }}>
       <h3>Permanences et CPE</h3>
       {num('permMaxNormal', 'Permanences max par AED (mode normal)', 'arbitrage : 3', 1, 10)}
       {num('permMaxExtreme', 'Permanences max par AED (mode extrême)', 'arbitrage : 4', 1, 10)}
@@ -458,7 +458,7 @@ function RulesTab() {
       {num('cpePauseMinutes', 'Pause minimale CPE (min)', '', 0, 120)}
       <h3>Repas</h3>
       {num('minMealMinutes', 'Durée minimale de repas (min)', 'exactement un repas par personne', 10, 90)}
-      <label className="col">
+      <label className="field">
         <span>Repas de 25 min</span>
         <select value={r.meal25} onChange={(e) => setR({ ...r, meal25: e.target.value as RuleSettings['meal25'] })}>
           <option value="alerte">Alerte : arbitrage exigé</option>
@@ -466,7 +466,7 @@ function RulesTab() {
         </select>
       </label>
       <h3>Jours particuliers</h3>
-      <label className="col">
+      <label className="field">
         <span>Vendredi — rangs</span>
         <select value={r.vendrediRangs} onChange={(e) => setR({ ...r, vendrediRangs: e.target.value as RuleSettings['vendrediRangs'] })}>
           <option value="conserver">Conserver le modèle</option>
@@ -474,7 +474,7 @@ function RulesTab() {
         </select>
       </label>
       {num('vendrediBus16', 'Vendredi — personnes au bus de 16h', '', 0, 5)}
-      <label className="col">
+      <label className="field">
         <span>Mercredi — heure de bascule de la colonne commune</span>
         <TimeInput value={r.mercrediBascule} onChange={(v) => v !== null && setR({ ...r, mercrediBascule: v })} label="Bascule mercredi" />
         <span className="muted">Actuellement {fmt(r.mercrediBascule)}</span>

@@ -1,0 +1,73 @@
+# Vérifie (lint, types, tests unitaires/solveur, règles Firestore, E2E) puis
+# déploie la version de production sur GitHub Pages depuis la branche main.
+# Aucune donnée réelle : les tests n'utilisent que des données fictives.
+name: CI et déploiement GitHub Pages
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Tests unitaires et solveur
+        run: npm test
+      - name: Règles Firestore (émulateur)
+        run: npm run test:security
+      - name: Navigateur pour les tests E2E
+        run: npx playwright install --with-deps chromium
+      - name: Tests de bout en bout (démonstration fictive)
+        run: npm run test:e2e
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build de production (sans mode démonstration)
+        run: npm run build
+      - name: Contrôle — aucun document Word ou PDF dans le site publié
+        run: |
+          if find dist -iname '*.docx' -o -iname '*.pdf' | grep -q .; then echo "Fichier interdit dans dist/"; exit 1; fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

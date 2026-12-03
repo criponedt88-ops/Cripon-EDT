@@ -242,9 +242,9 @@ export function parseConstraints(text: string, ctx: ParseContext): ParseResult {
 
     if (isReplacement) {
       // « X remplace Y », « Y est remplacé(e) par X », « X le/la remplace »
-      let replaced: Person | null = null;
-      let replacerName: string | null = null;
-      let replacer: Person | null = null;
+      let replaced: Person | null;
+      let replacerName: string | null;
+      let replacer: Person | null;
       const passive = /\bremplacee?s?\s+par\b/.test(n);
       if (passive) {
         replaced = hits[0]?.person ?? lastPerson;

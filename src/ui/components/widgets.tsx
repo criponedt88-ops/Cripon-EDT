@@ -1,19 +1,47 @@
-import type { ReactNode } from 'react';
-import { fmtColon, type Minute } from '../../domain/time';
+import { useEffect, useState, type ReactNode } from 'react';
+import { fmt, parseTime, type Minute } from '../../domain/time';
 
+/** Saisie d'heure en notation française (« 7h35 », « 14:20 », « 9h »), indépendante de la langue du navigateur. */
 export function TimeInput(props: { value: Minute | null | undefined; onChange: (v: Minute | null) => void; label?: string; disabled?: boolean; testId?: string }) {
+  const shown = props.value === null || props.value === undefined ? '' : fmt(props.value);
+  const [text, setText] = useState(shown);
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    setText(shown);
+    setBad(false);
+  }, [shown]);
+  const commit = () => {
+    const t = text.trim();
+    if (!t) {
+      setBad(false);
+      if (props.value != null) props.onChange(null);
+      return;
+    }
+    const v = parseTime(t);
+    if (v === null) return setBad(true);
+    setBad(false);
+    if (v !== props.value) props.onChange(v);
+    else setText(shown);
+  };
   return (
     <input
-      type="time"
+      type="text"
+      inputMode="numeric"
+      className={`time-input${bad ? ' bad' : ''}`}
+      placeholder="--h--"
       aria-label={props.label}
+      aria-invalid={bad || undefined}
+      title={bad ? 'Heure non reconnue (ex. 7h35)' : props.label}
       data-testid={props.testId}
       disabled={props.disabled}
-      value={props.value === null || props.value === undefined ? '' : fmtColon(props.value)}
-      onChange={(e) => {
-        const v = e.target.value;
-        if (!v) return props.onChange(null);
-        const [h, m] = v.split(':').map(Number);
-        props.onChange(h * 60 + m);
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        }
       }}
     />
   );

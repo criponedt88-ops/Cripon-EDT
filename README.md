@@ -1,2 +1,234 @@
-# Cripon-EDT
-Edition des plannings CPE
+# CRIPON EDT
+
+Application web de réorganisation quotidienne des emplois du temps de la vie scolaire (AED et CPE).
+À partir des cinq plannings hebdomadaires habituels (lundi → vendredi, importés depuis Word), la CPE
+saisit les imprévus du jour en français (« Camille absente, Bastien part à 14h20… ») ; l'application
+calcule **deux propositions** de planning, les compare, explique chaque changement, puis permet
+l'édition manuelle, la validation, la sauvegarde versionnée et l'export Word / PDF / impression.
+
+> **Confidentialité.** Le dépôt ne contient que des **données fictives**. Ne déposez jamais sur GitHub
+> les plannings Word réels, le cahier des charges, une sauvegarde JSON ou tout document nominatif.
+> Le fichier `.gitignore` exclut déjà `*.docx`, `*.pdf` et le dossier `documents-prives/`.
+
+---
+
+## Sommaire
+
+1. [Fonctionnalités](#fonctionnalités)
+2. [Mise en service (une seule fois)](#mise-en-service-une-seule-fois)
+3. [Premier démarrage : import des plannings Word](#premier-démarrage--import-des-plannings-word)
+4. [Utilisation quotidienne](#utilisation-quotidienne)
+5. [Règles et arbitrages appliqués](#règles-et-arbitrages-appliqués)
+6. [Sauvegarde, historique, années scolaires](#sauvegarde-historique-années-scolaires)
+7. [Développement et tests](#développement-et-tests)
+8. [Architecture](#architecture)
+9. [Sécurité](#sécurité)
+10. [Limites connues](#limites-connues)
+
+---
+
+## Fonctionnalités
+
+| Domaine | Ce que fait l'application |
+| --- | --- |
+| Connexion | Firebase Authentication (Google, ou e-mail / mot de passe). **Seul l'UID autorisé** entre ; tout autre compte est déconnecté immédiatement et refusé par les règles Firestore. Session limitée à l'onglet (aucune persistance locale sur un PC partagé). |
+| Modèles | Import des cinq `.docx` : fusions verticales, surlignages Word, cases sombres (indisponibilité), colonne CPE sans en-tête, colonne commune du mercredi « A/ B », notes « Principale adjointe » séparées des missions, horaires déduits. Éditeur de modèle et création sans Word. Versions restaurables. |
+| Contraintes du jour | Tableau du personnel (absent, arrivée, départ, repas déplaçable), CPE absente, remplaçants, personnes ajoutées, indisponibilités, missions imposées, régénération à partir d'une heure, et **texte libre en français** interprété localement (aucun service externe). Tout nom inconnu ou ambigu bloque la génération jusqu'à confirmation. |
+| Calcul | Programme linéaire en nombres entiers (HiGHS en WebAssembly) dans un **Web Worker** : l'interface reste fluide, le calcul est annulable et borné en temps. Optimisation lexicographique, deux profils : **A — préserver la CPE**, **B — préserver les EDT**. Mode extrême proposé seulement s'il réduit les postes manquants, avec concessions à confirmer. |
+| Vérification | Validateur indépendant du solveur (chevauchements, disponibilités, CPE, bureau du matin, permanences, liens entre missions, repas, verrous…). Une proposition invalide n'est **jamais** affichée. |
+| Comparaison | Postes non couverts, minutes AED modifiées, minutes CPE ajoutées, permanences par personne, aperçu, explications minute par minute. Suppressions de missions secondaires soumises à confirmation. |
+| Édition | Texte, horaires, scinder, fusionner (même personne, cases contiguës), déplacer, échanger, copier / coller, vider, ajouter ; cases modifiées en attente (bouton **OK**) puis verrouillées ; annuler / rétablir (Ctrl+Z / Ctrl+Y) ; journal ; alertes recalculées en continu. |
+| Sauvegarde | Chaque enregistrement crée une version immuable (brouillon ou validé). Anomalie bloquante = exception explicite avec motif. Historique, consultation, restauration (nouvelle version). |
+| Exports | Word (fusions, surlignages, cases sombres, paysage au-delà de 6 colonnes), PDF, impression A4 fond blanc ; nom « EDT - Jeudi 3 décembre 2026 ». Colonne « À pourvoir » masquable (avec avertissement). |
+| Paramètres | Années scolaires, personnes (horaires par jour, alias, postes interdits), modèles, règles et arbitrages, sauvegarde JSON, diagnostic du solveur. |
+
+---
+
+## Mise en service (une seule fois)
+
+L'application est déjà configurée pour le projet Firebase `cripon-edt` et l'UID autorisé
+`o9VGJgBZ8UYoLuGt3Ir7c6QHQvs1` (voir `src/storage/config.ts` et `firestore.rules`). La configuration
+web Firebase n'est pas un secret : elle identifie le projet ; la protection repose sur
+l'authentification et les règles Firestore.
+
+### 1. Firebase (console https://console.firebase.google.com, projet `cripon-edt`)
+
+1. **Firestore Database** → *Créer une base de données* (mode production, région Europe, p. ex. `europe-west9` Paris) si ce n'est pas déjà fait.
+2. **Firestore Database → Règles** : remplacer le contenu par celui du fichier [`firestore.rules`](firestore.rules), puis **Publier**.
+   Variante en ligne de commande : `npx firebase login` puis `npx firebase deploy --only firestore:rules --project cripon-edt`.
+3. **Authentication → Méthode de connexion** : activer **Google** (et, si souhaité, **Adresse e-mail / Mot de passe**).
+4. **Authentication → Paramètres → Domaines autorisés** : ajouter `criponedt88-ops.github.io`.
+
+Changer d'utilisateur autorisé : modifier l'UID **aux deux endroits** (`src/storage/config.ts` et
+`firestore.rules`), republier les règles, puis redéployer. Le test `tests/security` vérifie que les
+deux valeurs sont identiques.
+
+### 2. GitHub Pages
+
+1. Dépôt GitHub → **Settings → Pages → Build and deployment → Source : GitHub Actions**.
+2. Fusionner le travail sur la branche `main` : le workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+   lance lint, types, tests unitaires et solveur, tests des règles Firestore, tests de bout en bout,
+   puis publie la version de production.
+3. Adresse : **https://criponedt88-ops.github.io/Cripon-EDT/**
+
+---
+
+## Premier démarrage : import des plannings Word
+
+1. Se connecter, ouvrir **Paramètres → Modèles → Importer des Word (.docx)** et sélectionner les cinq fichiers (sélection multiple possible). Les fichiers sont lus **dans le navigateur** ; seul le modèle normalisé est enregistré dans Firestore.
+2. Pour chaque fichier, contrôler :
+   - le **jour détecté** (titre ou nom du fichier) ;
+   - les **anomalies** (textes non reconnus = missions personnalisées) ;
+   - la **correspondance des personnes** (fiche existante ou nouvelle) ;
+   - les **horaires du jour** déduits du planning (arrivée, fin, fin de mission « Portail 17h15 ») ;
+   - les **bornes proposées** (p. ex. jeudi 12h15 « fermeture ») à confirmer ;
+   - l'aperçu.
+3. **Horaires de la CPE** : ils ne figurent pas dans les Word. Les saisir dans l'assistant ou dans **Paramètres → Personnes**.
+4. Vérifier **Paramètres → Règles et arbitrages** (valeurs par défaut = arbitrages du cahier des charges).
+
+---
+
+## Utilisation quotidienne
+
+1. **Accueil** : choisir le jour (le jour courant est mis en évidence, fuseau Europe/Paris) ou une autre date.
+2. La fenêtre **Contraintes du jour** s'ouvre : cocher les absents, corriger arrivées / départs, et/ou écrire les imprévus en français. Chaque phrase devient une carte vérifiable ; les noms inconnus ou proches (« Morgan » / « Morgane ») sont à confirmer.
+   - Sans imprévu : **Utiliser le planning habituel** (restitution exacte du modèle).
+3. **Générer les propositions** : le calcul tourne en arrière-plan (barre de progression, bouton Annuler, délai maximal réglable).
+4. **Comparer** A et B (et le candidat « mode extrême » s'il existe), lire les changements, **Choisir**. Les suppressions de missions secondaires et les concessions doivent être confirmées.
+5. Retoucher si besoin : cliquer une case (panneau d'édition à droite), double-cliquer pour éditer le texte, cliquer une case vide pour ajouter une mission. Les cases modifiées portent un bouton **OK** ; **Tout valider** les accepte et les verrouille.
+6. **Sauvegarder** : version **Validée** si toutes les cases sont validées, sinon **Brouillon**.
+7. **Word**, **PDF** ou **Imprimer**.
+8. En cours de journée : *Contraintes du jour* → « Régénérer à partir de 10h00 » : le passé est figé, seules les heures suivantes sont recalculées.
+
+Exemples de phrases comprises :
+
+```text
+Camille absente.
+Bastien arrive à 8h17. Valérie part à 14h20.
+Morgane a 20 min de retard.
+Morgan est remplacé par Léa de 8h à 16h.
+Ajouter Sacha de 13h à 17h.
+La CPE est absente.
+Bastien ne fait pas de permanence.
+Camille au bureau le matin.
+Le repas de Valérie peut être déplacé.
+Régénérer à partir de 10h.
+```
+
+Ne jamais saisir de **motif d'absence** : il n'est ni demandé ni enregistré.
+
+---
+
+## Règles et arbitrages appliqués
+
+Réglables dans **Paramètres → Règles et arbitrages** (valeurs par défaut) :
+
+- Permanences : **3 maximum par AED** (4 en mode extrême) ; pas de permanences successives hors modèle (écart < 20 min).
+- CPE : **jamais de permanence** en mode normal, **jamais le bureau du matin** (réservé aux AED), au plus **2 missions ajoutées**, pause minimale 30 min.
+- Repas : **exactement un repas** par personne, 30 min minimum ; un repas de 25 min déclenche une alerte à arbitrer ; déplacer un repas exige l'autorisation.
+- Mercredi : bascule de la colonne commune à 12h15. Vendredi : rangs conservés (ou forcés à 2), 2 personnes au bus de 16h.
+- Priorités lexicographiques : bureau → postes obligatoires non couverts (nombre puis minutes) → minutes CPE (profil A) ou minutes AED modifiées (profil B) → missions secondaires → équilibre des permanences.
+- Mode extrême (seulement s'il réduit les manques) : 4 permanences, permanence CPE possible, plafond CPE levé, bus du soir réduit — chaque concession est listée et doit être acceptée.
+- Les missions non couvertes restent visibles dans la colonne **« À pourvoir »** ; une couverture masquée est une erreur bloquante.
+
+---
+
+## Sauvegarde, historique, années scolaires
+
+- **Historique** : toutes les journées enregistrées, leurs versions, consultation et restauration (crée une nouvelle version ; rien n'est effacé).
+- **Paramètres → Sauvegarde** : export JSON de l'année (personnes, règles, modèles, journées et versions) et restauration. Le fichier contient des **données nominatives** : le conserver sur un support sûr, jamais sur GitHub.
+- **Paramètres → Année scolaire** : créer l'année suivante (en reprenant personnes, modèles et règles), activer, archiver.
+- Firestore conserve les données côté serveur ; le navigateur n'en garde aucune copie (cache mémoire uniquement, session limitée à l'onglet).
+
+Structure Firestore :
+
+```text
+settings/main
+years/{2026-2027}
+  people/{id}
+  rules/arbitrages
+  templates/{lundi..vendredi}            → pointeur vers la version courante
+    versions/{id}                        → immuables
+  days/{AAAA-MM-JJ}                      → pointeur + statut
+    versions/{id}                        → immuables
+```
+
+---
+
+## Développement et tests
+
+Prérequis : Node.js 22, Java 21 (émulateur Firestore pour les tests de sécurité).
+
+```bash
+npm install
+```
+
+```bash
+npm run dev:demo
+```
+
+Démonstration hors ligne avec des **plannings fictifs** et un stockage en mémoire (aucune connexion Firebase).
+
+```bash
+npm run dev
+```
+
+Version réelle (Firebase) en local : ajouter `localhost` aux domaines autorisés de Firebase si nécessaire.
+
+| Commande | Rôle |
+| --- | --- |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | TypeScript strict |
+| `npm test` | Tests unitaires (parseur français, import Word fictif, édition, validateur, exports) et scénarios du solveur |
+| `npm run test:security` | Règles Firestore dans l'émulateur : UID autorisé accepté, autre compte et anonyme refusés, versions immuables |
+| `npm run test:e2e` | Parcours complet dans Chromium sur la version de démonstration servie sous `/cripon-edt/` |
+| `npm run build` | Build de production (`dist/`) |
+| `npm run fixtures` | Régénère `tests/fixtures/jeudi.fictif.docx` (planning Word fictif) |
+
+**Contrôle local sur les vrais plannings (facultatif).** Placer les `.docx` réels dans un dossier
+`documents-prives/` **à côté** du dépôt (`../documents-prives`, hors du dépôt) : `tests/private`
+les importe et génère des propositions pour vérifier l'import et le calcul. Ces tests sont ignorés
+en CI et n'affichent aucun nom (sauf `SHOW_PRIVATE=1` en local).
+
+---
+
+## Architecture
+
+```text
+src/
+  domain/        temps (minutes), rôles et couleurs, types, validateur indépendant, édition (annuler/rétablir)
+  import/        lecture DOCX (JSZip + DOMParser) et normalisation en modèle
+  constraints/   interprétation locale des contraintes en français
+  solver/        contexte du jour (missions, liens, segments), modèle MILP, résolution lexicographique,
+                 assemblage du planning, explications, Web Worker et pilote (annulation, délai)
+  storage/       Firebase (auth, Firestore), dépôt mémoire (démonstration et tests)
+  exports/       Word (docx) et PDF (jsPDF)
+  ui/            React : accueil, journée, historique, paramètres, composants
+  demo/          cinq modèles fictifs
+tests/           unit, solver, security, e2e, fixtures (fictives), private (local uniquement)
+```
+
+Choix techniques : Vite + React + TypeScript, base relative et navigation par `#` (compatible
+GitHub Pages sans configuration serveur), HiGHS (`highs`, WebAssembly) pour l'optimisation exacte,
+aucune clé Admin SDK ni serveur : l'application est entièrement statique.
+
+---
+
+## Sécurité
+
+- Accès restreint à **un seul UID**, vérifié dans l'application **et** dans les règles Firestore (qui font foi).
+- Versions de journées et de modèles **immuables** (création seule) ; schéma et identifiants validés par les règles ; tout autre chemin est fermé.
+- Aucune persistance locale des données (cache Firestore en mémoire, session d'onglet) ; déconnexion = arrêt et nettoyage du client.
+- Aucun motif d'absence enregistré ; le motif d'une exception ne doit contenir aucune donnée personnelle.
+- Aucune donnée réelle dans le dépôt ni dans la CI ; le déploiement échoue si un `.docx` ou un `.pdf` se trouve dans le site publié.
+
+---
+
+## Limites connues
+
+- Les **horaires de la CPE** doivent être saisis manuellement (absents des Word).
+- L'interprétation du français couvre les formulations courantes (absences, retards, départs, remplacements, ajouts, CPE absente, repas, interdictions, missions imposées, régénération) ; une phrase non comprise est signalée et doit être reformulée ou saisie via les formulaires.
+- Un texte de case non reconnu est traité comme mission personnalisée : il est conservé mais n'entre pas dans le calcul de couverture.
+- « Optimum prouvé » signifie optimal pour les règles modélisées ; si le délai est atteint, la meilleure solution trouvée est proposée et signalée comme telle. La CPE valide toujours le résultat.
+- Une version de journée est limitée à environ 900 Kio (largement suffisant pour un planning).
+- L'usage hors ligne n'est pas pris en charge en version réelle (Firestore requis pour enregistrer).

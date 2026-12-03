@@ -37,8 +37,9 @@ export function isDarkFill(fill: string | null | undefined): boolean {
 
 export function detectWeekday(texts: string[]): Weekday | null {
   for (const t of texts) {
-    const n = norm(t);
-    for (const wd of WEEKDAYS) if (new RegExp(`\\b${wd}\\b`).test(n)) return wd;
+    // « vendredi_1.docx », « EDT-MARDI », « Lundi 12 » : séparateurs et chiffres neutralisés
+    const n = norm(t).replace(/[^a-z]+/g, ' ');
+    for (const wd of WEEKDAYS) if (new RegExp(`(^| )${wd}( |$)`).test(n)) return wd;
   }
   return null;
 }

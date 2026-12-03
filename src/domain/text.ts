@@ -4,7 +4,7 @@ export function norm(s: string): string {
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[’`´]/g, "'")
-    .replace(/[  ]/g, ' ')
+    .replace(/[\u00a0\u202f]/g, ' ')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();

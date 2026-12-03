@@ -6,7 +6,7 @@ import type { Plan } from '../domain/types';
 import { exportGrid, exportTitle, type ExportOptions } from './common';
 
 function pdfSafe(s: string): string {
-  return s.replace(/[⚠○]/g, '!').replace(/[  ]/g, ' ');
+  return s.replace(/[\u26a0\u25cb]/g, '!').replace(/[\u2009\u202f]/g, ' ');
 }
 
 function tint(hex: string): [number, number, number] {
