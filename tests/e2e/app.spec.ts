@@ -26,6 +26,7 @@ test('parcours du jour : contraintes → propositions → édition → sauvegard
   const errors = watchErrors(page);
   await login(page);
   await page.getByTestId('day-jeudi').click();
+  const dayTitle = (await page.locator('h1').first().textContent())!.trim(); // « Jeudi 10 décembre 2026 » selon la date du jour
 
   // fenêtre de contraintes ouverte automatiquement
   await page.getByTestId('constraints-text').fill('Morgan absent. Bastien part à 13h.');
@@ -73,7 +74,8 @@ test('parcours du jour : contraintes → propositions → édition → sauvegard
   const [word] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-word').click()]);
   const docx = await JSZip.loadAsync(readFileSync((await word.path())!));
   const xml = await docx.file('word/document.xml')!.async('string');
-  expect(xml).toContain('JEUDI 3 DÉCEMBRE 2026');
+  expect(dayTitle).toMatch(/^Jeudi \d+ \S+ \d{4}$/);
+  expect(xml).toContain(dayTitle.toUpperCase());
   expect(xml).toContain('w:vMerge');
   const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-pdf').click()]);
   expect(readFileSync((await pdf.path())!).subarray(0, 5).toString()).toBe('%PDF-');
