@@ -31,7 +31,7 @@ l'édition manuelle, la validation, la sauvegarde versionnée et l'export Word /
 
 | Domaine | Ce que fait l'application |
 | --- | --- |
-| Connexion | Firebase Authentication (Google, ou e-mail / mot de passe). **Seul l'UID autorisé** entre ; tout autre compte est déconnecté immédiatement et refusé par les règles Firestore. Session limitée à l'onglet (aucune persistance locale sur un PC partagé). |
+| Connexion | Firebase Authentication par **e-mail et mot de passe** (pas de connexion Google ; lien « Mot de passe oublié ? »). **Seul l'UID autorisé** entre ; tout autre compte est déconnecté immédiatement et refusé par les règles Firestore. Session limitée à l'onglet (aucune persistance locale sur un PC partagé). |
 | Modèles | Import des cinq `.docx` : fusions verticales, surlignages Word, cases sombres (indisponibilité), colonne CPE sans en-tête, colonne commune du mercredi « A/ B », notes « Principale adjointe » séparées des missions, horaires déduits. Éditeur de modèle et création sans Word. Versions restaurables. |
 | Contraintes du jour | Tableau du personnel (absent, arrivée, départ, repas déplaçable), CPE absente, remplaçants, personnes ajoutées, indisponibilités, missions imposées, régénération à partir d'une heure, et **texte libre en français** interprété localement (aucun service externe). Tout nom inconnu ou ambigu bloque la génération jusqu'à confirmation. |
 | Calcul | Programme linéaire en nombres entiers (HiGHS en WebAssembly) dans un **Web Worker** : l'interface reste fluide, le calcul est annulable et borné en temps. Optimisation lexicographique, deux profils : **A — préserver la CPE**, **B — préserver les EDT**. Mode extrême proposé seulement s'il réduit les postes manquants, avec concessions à confirmer. |
@@ -56,8 +56,8 @@ l'authentification et les règles Firestore.
 1. **Firestore Database** → *Créer une base de données* (mode production, région Europe, p. ex. `europe-west9` Paris) si ce n'est pas déjà fait.
 2. **Firestore Database → Règles** : remplacer le contenu par celui du fichier [`firestore.rules`](firestore.rules), puis **Publier**.
    Variante en ligne de commande : `npx firebase login` puis `npx firebase deploy --only firestore:rules --project cripon-edt`.
-3. **Authentication → Méthode de connexion** : activer **Google** (et, si souhaité, **Adresse e-mail / Mot de passe**).
-4. **Authentication → Paramètres → Domaines autorisés** : ajouter `criponedt88-ops.github.io`.
+3. **Authentication → Méthode de connexion** : activer **Adresse e-mail/Mot de passe** (la connexion Google n'est pas proposée par l'application).
+4. **Authentication → Utilisateurs** : le compte e-mail utilisé pour se connecter doit avoir l'UID autorisé ci-dessus. Pour créer un autre compte : *Ajouter un utilisateur*, puis reporter son UID dans `src/storage/config.ts` et `firestore.rules` (voir ci-dessous).
 
 Changer d'utilisateur autorisé : modifier l'UID **aux deux endroits** (`src/storage/config.ts` et
 `firestore.rules`), republier les règles, puis redéployer. Le test `tests/security` vérifie que les
@@ -173,7 +173,7 @@ Démonstration hors ligne avec des **plannings fictifs** et un stockage en mémo
 npm run dev
 ```
 
-Version réelle (Firebase) en local : ajouter `localhost` aux domaines autorisés de Firebase si nécessaire.
+Version réelle (Firebase) en local, connexion par e-mail et mot de passe.
 
 | Commande | Rôle |
 | --- | --- |

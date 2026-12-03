@@ -3,11 +3,10 @@ import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   browserSessionPersistence,
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
   setPersistence,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  sendPasswordResetEmail,
   signOut,
   type Auth,
   type User,
@@ -32,12 +31,26 @@ export function isAuthorized(user: User | null): boolean {
   return !!user && user.uid === AUTHORIZED_UID;
 }
 
-export async function loginGoogle(): Promise<User> {
+/** Messages d'erreur Firebase Auth en français. */
+function authMessage(e: unknown): string {
+  const code = (e as { code?: string }).code ?? '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(code)) return 'E-mail ou mot de passe incorrect.';
+  if (/too-many-requests/.test(code)) return 'Trop de tentatives : réessayez dans quelques minutes.';
+  if (/user-disabled/.test(code)) return 'Ce compte est désactivé.';
+  if (/operation-not-allowed/.test(code)) return 'Connexion par e-mail désactivée : activez « Adresse e-mail/Mot de passe » dans Firebase Authentication.';
+  if (/network-request-failed/.test(code)) return 'Connexion réseau impossible.';
+  return (e as Error).message || 'Connexion impossible.';
+}
+
+export async function loginEmail(email: string, password: string): Promise<User> {
   const { auth } = firebase();
   await setPersistence(auth, browserSessionPersistence);
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
+  let cred;
+  try {
+    cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  } catch (e) {
+    throw new Error(authMessage(e), { cause: e });
+  }
   if (!isAuthorized(cred.user)) {
     await signOut(auth);
     throw new Error('Compte non autorisé pour CRIPON EDT.');
@@ -45,15 +58,16 @@ export async function loginGoogle(): Promise<User> {
   return cred.user;
 }
 
-export async function loginEmail(email: string, password: string): Promise<User> {
+/** Envoie l'e-mail de réinitialisation du mot de passe (message identique que le compte existe ou non). */
+export async function resetPassword(email: string): Promise<void> {
   const { auth } = firebase();
-  await setPersistence(auth, browserSessionPersistence);
-  const cred = await signInWithEmailAndPassword(auth, email, password);
-  if (!isAuthorized(cred.user)) {
-    await signOut(auth);
-    throw new Error('Compte non autorisé pour CRIPON EDT.');
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? '';
+    if (/user-not-found/.test(code)) return;
+    throw new Error(authMessage(e), { cause: e });
   }
-  return cred.user;
 }
 
 export async function logout(): Promise<void> {

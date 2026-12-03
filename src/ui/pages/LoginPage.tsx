@@ -1,16 +1,31 @@
 import { useState } from 'react';
 
-export function LoginPage(props: { demo: boolean; onLogin: (mode: 'google' | 'email' | 'demo', email?: string, password?: string) => Promise<void> }) {
+export function LoginPage(props: { demo: boolean; onLogin: (mode: 'email' | 'demo', email?: string, password?: string) => Promise<void> }) {
   const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showEmail, setShowEmail] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const run = async (mode: 'google' | 'email' | 'demo') => {
+  const run = async (mode: 'email' | 'demo') => {
+    setBusy(true);
+    setErr(null);
+    setInfo(null);
+    try {
+      await props.onLogin(mode, email, password);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const forgot = async () => {
+    if (!email.trim()) return setErr('Saisissez d’abord votre adresse e-mail.');
     setBusy(true);
     setErr(null);
     try {
-      await props.onLogin(mode, email, password);
+      const fb = await import('../../storage/firebase');
+      await fb.resetPassword(email);
+      setInfo('Si ce compte existe, un e-mail de réinitialisation vient d’être envoyé.');
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -28,31 +43,25 @@ export function LoginPage(props: { demo: boolean; onLogin: (mode: 'google' | 'em
           Entrer dans la démonstration fictive
         </button>
       ) : (
-        <>
-          <button className="primary" disabled={busy} onClick={() => run('google')}>
-            Se connecter avec Google
+        <form
+          className="col"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run('email');
+          }}
+        >
+          <input type="email" placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" aria-label="E-mail" data-testid="login-email" />
+          <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" aria-label="Mot de passe" data-testid="login-password" />
+          <button type="submit" className="primary" disabled={busy || !email || !password} data-testid="login-submit">
+            Se connecter
           </button>
-          <button className="ghost small" onClick={() => setShowEmail(!showEmail)}>
-            {showEmail ? 'Masquer' : 'Connexion e-mail / mot de passe (Firebase Hosting)'}
+          <button type="button" className="ghost small" disabled={busy} onClick={forgot}>
+            Mot de passe oublié ?
           </button>
-          {showEmail && (
-            <form
-              className="col"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run('email');
-              }}
-            >
-              <input type="email" placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
-              <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-              <button type="submit" disabled={busy || !email || !password}>
-                Se connecter
-              </button>
-            </form>
-          )}
-        </>
+        </form>
       )}
       {err && <div className="issue error">{err}</div>}
+      {info && <div className="issue info">{info}</div>}
       <p className="muted" style={{ fontSize: 12 }}>
         Aucune inscription publique. La session est limitée à cet onglet ; pensez à vous déconnecter sur un poste partagé.
       </p>

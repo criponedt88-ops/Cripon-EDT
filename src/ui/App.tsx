@@ -51,14 +51,14 @@ export function App() {
     return () => unsub?.();
   }, []);
 
-  const onLogin = useCallback(async (mode: 'google' | 'email' | 'demo', email?: string, password?: string) => {
+  const onLogin = useCallback(async (mode: 'email' | 'demo', email?: string, password?: string) => {
     if (mode === 'demo') {
       setSession(await demoSession());
       return;
     }
     const fb = await import('../storage/firebase');
     const { FirestoreRepo } = await import('../storage/firestoreRepo');
-    const user = mode === 'google' ? await fb.loginGoogle() : await fb.loginEmail(email!, password!);
+    const user = await fb.loginEmail(email!, password!);
     setSession({ repo: new FirestoreRepo(fb.firebase().db), label: user.email ?? 'Connecté' });
   }, []);
 
