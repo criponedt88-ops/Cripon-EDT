@@ -1,0 +1,18 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.env.local
+.env.*.local
+# Documents réels : ne JAMAIS commiter
+documents-prives/
+*.docx
+!tests/fixtures/*.fictif.docx
+*.pdf
+tsconfig.tsbuildinfo
