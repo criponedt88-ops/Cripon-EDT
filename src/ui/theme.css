@@ -185,3 +185,5 @@ table.simple input, table.simple select { max-width: 100%; }
   .notes { color: #000; }
   .print-hide-apourvoir .col-apourvoir { display: none; }
 }
+/* bandeau de sélection flottant : n'entraîne aucun décalage du planning */
+.selection-bar { position: fixed; left: 18px; bottom: 18px; z-index: 50; max-width: min(620px, 60vw); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); background: var(--panel2); }

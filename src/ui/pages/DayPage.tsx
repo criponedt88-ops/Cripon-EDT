@@ -1,5 +1,5 @@
 /** Écran du jour : contraintes (absences), puis édition manuelle du planning par glisser-déposer. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { absenceLabel, uncoveredCells } from '../../domain/absences';
 import * as E from '../../domain/edit';
 import { fmt, fmtRange, longDate, weekdayOf } from '../../domain/time';
@@ -8,7 +8,7 @@ import { exportFileName } from '../../exports/common';
 import { APOURVOIR_COL } from '../../solver/assemble';
 import { CellEditor, type EditAction } from '../components/CellEditor';
 import { ConstraintsDialog, describeEvent, type ConstraintsValue } from '../components/ConstraintsDialog';
-import { Legend, Timetable } from '../components/Timetable';
+import { Legend, Timetable, type SwapMove, type TimeRange } from '../components/Timetable';
 import { Dialog, download } from '../components/widgets';
 import { go } from '../router';
 import { useApp } from '../state';
@@ -30,6 +30,7 @@ export function DayPage({ date }: { date: string }) {
 
   const [showConstraints, setShowConstraints] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [ranges, setRanges] = useState<TimeRange[]>([]);
   const [emptySel, setEmptySel] = useState<{ col: string; row: GridRow } | null>(null);
   const [swapFrom, setSwapFrom] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<Para[] | null>(null);
@@ -149,6 +150,7 @@ export function DayPage({ date }: { date: string }) {
   };
 
   const onCellClick = (cell: { id: string; col: string }) => {
+    setRanges([]);
     if (cell.col === APOURVOIR_COL) return;
     if (swapFrom && swapFrom !== cell.id) {
       const a = swapFrom;
@@ -161,11 +163,31 @@ export function DayPage({ date }: { date: string }) {
     setEmptySel(null);
   };
 
-  const onSwapRange = (from: string, to: string, start: number, end: number) => {
+  const onSwapRanges = (moves: SwapMove[]) => {
+    if (!moves.length) return;
     setSelected(null);
     setEmptySel(null);
-    apply((p) => E.swapRange(p, from, to, start, end), `Interverti ${header(from)} ↔ ${header(to)} ${fmtRange(start, end)}`);
+    setRanges([]);
+    const label = moves.length === 1 ? `${header(moves[0].from)} ↔ ${header(moves[0].to)} ${fmtRange(moves[0].start, moves[0].end)}` : `${moves.length} plages → ${header(moves[0].to)}`;
+    apply((p) => E.swapRanges(p, moves), `Interverti ${label}`);
   };
+
+  /** Touche Suppr : vide les blocs sélectionnés (plages ou case cliquée). */
+  const deleteSelection = () => {
+    if (!plan) return;
+    if (ranges.length) {
+      const n = ranges.length;
+      apply((p) => E.clearRanges(p, ranges), n === 1 ? `Vidé ${header(ranges[0].col)} ${fmtRange(ranges[0].start, ranges[0].end)}` : `${n} blocs vidés`);
+      setRanges([]);
+      return;
+    }
+    const c = selCell;
+    if (!c || c.dark || c.col === APOURVOIR_COL) return;
+    setSelected(null);
+    apply((p) => E.clearRanges(p, [{ col: c.col, start: c.start, end: c.end }]), `Vidé ${header(c.col)} ${fmtRange(c.start, c.end)}`);
+  };
+  const deleteRef = useRef(deleteSelection);
+  deleteRef.current = deleteSelection;
 
   // ---- contraintes : mise en évidence des créneaux non assurés
   const applyConstraints = (v: ConstraintsValue) => {
@@ -253,6 +275,10 @@ export function DayPage({ date }: { date: string }) {
         setSelected(null);
         setSwapFrom(null);
         setEmptySel(null);
+        setRanges([]);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        deleteRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -335,6 +361,11 @@ export function DayPage({ date }: { date: string }) {
         </div>
       )}
       {swapFrom && <div className="issue info noprint">Échange : cliquer la case cible (Échap pour annuler).</div>}
+      {ranges.length > 0 && (
+        <div className="issue info noprint selection-bar" data-testid="selection-bar">
+          {ranges.length} bloc(s) sélectionné(s) : les faire glisser vers une autre personne, ou Suppr pour les vider. Maj + clic pour ajouter ou retirer un bloc, Échap pour désélectionner.
+        </div>
+      )}
       <div className="layout-day">
         <div>
           <Timetable
@@ -350,12 +381,21 @@ export function DayPage({ date }: { date: string }) {
               setTimeout(() => (document.querySelector('[data-testid=cell-text]') as HTMLTextAreaElement | null)?.focus(), 30);
             }}
             onEmptyClick={(col, row) => {
+              setRanges([]);
               if (col === APOURVOIR_COL) return;
               setSelected(null);
               setEmptySel({ col, row });
             }}
             onValidate={(id) => apply((p) => E.validateCell(p, id), 'Validé (OK)')}
-            onSwapRange={onSwapRange}
+            ranges={ranges}
+            onRangesChange={(r) => {
+              setRanges(r);
+              if (r.length) {
+                setSelected(null);
+                setEmptySel(null);
+              }
+            }}
+            onSwapRanges={onSwapRanges}
             onRenameColumn={(col, h) => {
               const replacement = absentCols.get(col) === 'absent(e)';
               apply((p) => E.renameColumn(p, col, h, { replacement }), `Colonne renommée : ${h}${replacement ? ' (remplaçant)' : ''}`);

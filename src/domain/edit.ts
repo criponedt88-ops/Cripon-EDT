@@ -164,6 +164,45 @@ export function swapRange(plan: Plan, colA: string, colB: string, start: Minute,
 }
 
 /**
+ * Glisser-déposer de plusieurs plages vers une même colonne (sélection multiple).
+ * Refusé si deux plages se chevauchent dans le temps : l'échange serait ambigu.
+ */
+export function swapRanges(plan: Plan, moves: { from: string; to: string; start: Minute; end: Minute }[]): Plan {
+  // plages d'une même colonne qui se touchent : fusionnées
+  const ms: typeof moves = [];
+  for (const m of moves.filter((x) => x.from !== x.to && x.end > x.start).sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.start - b.start))) {
+    const last = ms[ms.length - 1];
+    if (last && last.from === m.from && last.to === m.to && m.start <= last.end) last.end = Math.max(last.end, m.end);
+    else ms.push({ ...m });
+  }
+  for (let i = 0; i < ms.length; i++)
+    for (let j = i + 1; j < ms.length; j++)
+      if (ms[i].start < ms[j].end && ms[j].start < ms[i].end)
+        throw new EditError(`Deux plages sélectionnées se chevauchent (${fmtRange(ms[i].start, ms[i].end)} et ${fmtRange(ms[j].start, ms[j].end)}) : elles ne peuvent pas aller sur la même personne aux mêmes heures.`);
+  let p = plan;
+  for (const m of ms) p = swapRange(p, m.from, m.to, m.start, m.end);
+  return p;
+}
+
+/**
+ * Touche Suppr : vide les plages sélectionnées (les cases qui débordent sont coupées).
+ * Les cases sombres (hors service) restent.
+ */
+export function clearRanges(plan: Plan, ranges: { col: string; start: Minute; end: Minute }[]): Plan {
+  const p = clonePlan(plan);
+  let removed = 0;
+  for (const r of ranges) {
+    for (const c of p.cells.filter((x) => x.col === r.col && !x.dark && x.start < r.end && r.start < x.end)) {
+      if (c.start < r.start) p.cells.push({ ...structuredClone(c), id: uid('cell'), end: r.start });
+      if (c.end > r.end) p.cells.push({ ...structuredClone(c), id: uid('cell'), start: r.end });
+      p.cells = p.cells.filter((x) => x.id !== c.id);
+      removed++;
+    }
+  }
+  return removed ? finalize(p) : plan;
+}
+
+/**
  * Renomme l'en-tête d'une colonne (pour cette journée uniquement).
  * `replacement` : la colonne d'un absent devient celle d'un remplaçant (créneaux assurés).
  */

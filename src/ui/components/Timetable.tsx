@@ -20,25 +20,40 @@ export interface TimetableProps {
   uncovered?: Set<string>;
   /** Mention d'absence affichée sous l'en-tête des colonnes */
   absentCols?: Map<string, string>;
-  /** Glisser-déposer : intervertir deux colonnes sur [start, end[ */
-  onSwapRange?: (fromCol: string, toCol: string, start: number, end: number) => void;
+  /** Plages sélectionnées (molette, Maj + clic) — état tenu par la page */
+  ranges?: TimeRange[];
+  onRangesChange?: (ranges: TimeRange[]) => void;
+  /** Glisser-déposer : intervertir chaque plage avec la colonne cible, mêmes horaires */
+  onSwapRanges?: (moves: SwapMove[]) => void;
   /** Double-clic sur un en-tête : renommer la colonne */
   onRenameColumn?: (colId: string, header: string) => void;
 }
 
-/** Plage sélectionnée dans une colonne (indices de lignes inclus). */
-interface RangeSel {
+/** Plage horaire sélectionnée dans une colonne. */
+export interface TimeRange {
   col: string;
-  r0: number;
-  r1: number;
+  start: number;
+  end: number;
+}
+
+export interface SwapMove {
+  from: string;
+  to: string;
+  start: number;
+  end: number;
 }
 
 interface DragState {
   mode: 'select' | 'drag';
   col: string;
+  /** sélection : ligne d'ancrage et ligne courante ; plages conservées (Maj) */
   anchor: number;
-  r0: number;
   r1: number;
+  base: TimeRange[];
+  /** glisser : plages déplacées ; case cliquée (Maj + clic) */
+  items: TimeRange[];
+  cell: TimeRange | null;
+  shift: boolean;
   x: number;
   y: number;
   moving: boolean;
@@ -121,20 +136,33 @@ export function Timetable(props: TimetableProps) {
     return spans;
   }, [rows]);
 
-  // ---- glisser-déposer et sélection d'une plage (molette maintenue)
-  const dnd = !props.readOnly && !!props.onSwapRange;
+  // ---- glisser-déposer, sélection à la molette, sélection multiple (Maj)
+  const dnd = !props.readOnly && !!props.onSwapRanges;
+  const ranges = props.ranges ?? [];
+  const rangesRef = useRef(ranges);
+  rangesRef.current = ranges;
+  const setRanges = (r: TimeRange[]) => props.onRangesChange?.(r);
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  const [sel, setSel] = useState<RangeSel | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressClick = useRef(false);
   const [editing, setEditing] = useState<{ col: string; value: string } | null>(null);
   const [, setTick] = useState(0);
 
-  useEffect(() => setSel(null), [plan]);
-
   const movable = (colId: string) => colId !== APOURVOIR_COL && plan.columns.some((c) => c.id === colId);
+  const rangeOfRows = (col: string, a: number, b: number): TimeRange => ({ col, start: rows[Math.min(a, b)].start, end: rows[Math.max(a, b)].end });
+  const rowsOf = (r: TimeRange): [number, number] => {
+    const a = rows.findIndex((x) => x.end > r.start);
+    let b = a;
+    while (b + 1 < rows.length && rows[b + 1].start < r.end) b++;
+    return [a, b];
+  };
+  const contains = (r: TimeRange, col: string, row: number) => r.col === col && rows[row].start < r.end && r.start < rows[row].end;
+  const cellRange = (id: string | null | undefined): TimeRange | null => {
+    const c = id ? plan.cells.find((x) => x.id === id) : undefined;
+    return c && !c.dark && movable(c.col) ? { col: c.col, start: c.start, end: c.end } : null;
+  };
 
   /** Colonne et ligne sous le pointeur (une case fusionnée couvre plusieurs lignes). */
   const hit = (x: number, y: number): { col: string | null; row: number | null } => {
@@ -158,15 +186,16 @@ export function Timetable(props: TimetableProps) {
     return { col, row };
   };
 
-  /** Rectangle (relatif au conteneur) d'une plage de lignes dans une colonne. */
-  const rectOf = (col: string, r0: number, r1: number): React.CSSProperties | null => {
+  /** Rectangle (relatif au conteneur) d'une plage horaire dans une colonne. */
+  const rectOf = (col: string, range: TimeRange): React.CSSProperties | null => {
     const t = tableRef.current;
     const w = wrapRef.current;
     if (!t || !w) return null;
+    const [r0, r1] = rowsOf(range);
     const th = t.querySelector<HTMLElement>(`thead th[data-col="${CSS.escape(col)}"]`);
     const trs = t.querySelectorAll<HTMLElement>('tbody tr');
-    const a = trs[Math.min(r0, r1)];
-    const b = trs[Math.max(r0, r1)];
+    const a = trs[r0];
+    const b = trs[r1];
     if (!th || !a || !b) return null;
     const wr = w.getBoundingClientRect();
     const hr = th.getBoundingClientRect();
@@ -184,27 +213,21 @@ export function Timetable(props: TimetableProps) {
     if (!dnd || editing) return;
     const h = hit(e.clientX, e.clientY);
     if (h.col === null || h.row === null || !movable(h.col)) return;
+    const base = { col: h.col, anchor: h.row, r1: h.row, x: e.clientX, y: e.clientY, moving: false, target: null, shift: e.shiftKey };
     if (e.button === 1) {
-      // molette maintenue : sélection d'une partie d'un créneau
+      // molette maintenue : sélection d'une partie d'un créneau (Maj : ajoutée aux plages déjà sélectionnées)
       e.preventDefault();
-      update({ mode: 'select', col: h.col, anchor: h.row, r0: h.row, r1: h.row, x: e.clientX, y: e.clientY, moving: false, target: null });
-      setSel({ col: h.col, r0: h.row, r1: h.row });
+      const kept = e.shiftKey ? (ranges.length ? ranges : [cellRange(props.selectedId)].filter((x): x is TimeRange => !!x)) : [];
+      update({ ...base, mode: 'select', base: kept, items: [], cell: null });
+      setRanges([...kept, rangeOfRows(h.col, h.row, h.row)]);
     } else if (e.button === 0) {
-      let r0: number;
-      let r1: number;
-      if (sel && sel.col === h.col && h.row >= Math.min(sel.r0, sel.r1) && h.row <= Math.max(sel.r0, sel.r1)) {
-        r0 = Math.min(sel.r0, sel.r1);
-        r1 = Math.max(sel.r0, sel.r1);
-      } else {
-        const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-cell]');
-        const cell = td ? plan.cells.find((c) => c.id === td.dataset.cell) : undefined;
-        if (!cell || cell.dark || cell.col !== h.col) return;
-        r0 = rows.findIndex((r) => r.start >= cell.start && r.start < cell.end);
-        r1 = r0;
-        while (r1 + 1 < rows.length && rows[r1 + 1].start < cell.end) r1++;
-        if (r0 < 0) return;
-      }
-      update({ mode: 'drag', col: h.col, anchor: r0, r0, r1, x: e.clientX, y: e.clientY, moving: false, target: null });
+      if (e.shiftKey) e.preventDefault(); // pas de sélection de texte
+      const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-cell]');
+      const cell = td ? cellRange(td.dataset.cell) : null;
+      const within = ranges.some((r) => contains(r, h.col!, h.row!));
+      const items = within ? ranges : cell && cell.col === h.col ? [cell] : [];
+      if (!items.length && !e.shiftKey) return;
+      update({ ...base, mode: 'drag', base: [], items, cell: cell && cell.col === h.col ? cell : null });
     }
   };
 
@@ -215,12 +238,13 @@ export function Timetable(props: TimetableProps) {
       if (!d) return;
       const h = hit(e.clientX, e.clientY);
       if (d.mode === 'select') {
-        if (h.row === null) return;
+        if (h.row === null || h.row === d.r1) return;
         update({ ...d, r1: h.row, moving: true });
-        setSel({ col: d.col, r0: d.anchor, r1: h.row });
+        setRanges([...d.base, rangeOfRows(d.col, d.anchor, h.row)]);
       } else {
+        if (!d.items.length) return;
         const moving = d.moving || Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6;
-        const target = moving && h.col && h.col !== d.col && movable(h.col) ? h.col : null;
+        const target = moving && h.col && movable(h.col) && d.items.some((i) => i.col !== h.col) ? h.col : null;
         if (moving !== d.moving || target !== d.target) update({ ...d, moving, target });
       }
     };
@@ -232,12 +256,21 @@ export function Timetable(props: TimetableProps) {
       if (d.moving) {
         suppressClick.current = true;
         setTimeout(() => (suppressClick.current = false), 0);
+        if (d.target) {
+          const to = d.target;
+          props.onSwapRanges?.(d.items.filter((i) => i.col !== to).map((i) => ({ from: i.col, to, start: i.start, end: i.end })));
+        }
+        return;
       }
-      if (d.moving && d.target) {
-        const a = Math.min(d.r0, d.r1);
-        const b = Math.max(d.r0, d.r1);
-        setSel(null);
-        props.onSwapRange?.(d.col, d.target, rows[a].start, rows[b].end);
+      if (d.shift) {
+        // Maj + clic : ajoute ou retire le bloc de la sélection
+        suppressClick.current = true;
+        setTimeout(() => (suppressClick.current = false), 0);
+        if (!d.cell) return;
+        const c = d.cell;
+        const current = rangesRef.current.length ? rangesRef.current : [cellRange(props.selectedId)].filter((x): x is TimeRange => !!x && !(x.col === c.col && x.start === c.start && x.end === c.end));
+        const overlapping = current.filter((r) => r.col === c.col && r.start < c.end && c.start < r.end);
+        setRanges(overlapping.length ? current.filter((r) => !overlapping.includes(r)) : [...current, c]);
       }
     };
     const scroll = () => setTick((x) => x + 1);
@@ -252,13 +285,6 @@ export function Timetable(props: TimetableProps) {
     };
   }, [drag !== null]);
 
-  useEffect(() => {
-    if (!sel) return;
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setSel(null);
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [sel]);
-
   const clickGuard = (fn: () => void) => () => {
     if (suppressClick.current) {
       suppressClick.current = false;
@@ -267,10 +293,8 @@ export function Timetable(props: TimetableProps) {
     fn();
   };
 
-  const selRect = sel ? rectOf(sel.col, sel.r0, sel.r1) : null;
-  const dropRect = drag?.mode === 'drag' && drag.moving && drag.target ? rectOf(drag.target, drag.r0, drag.r1) : null;
-  const srcRect = drag?.mode === 'drag' && drag.moving ? rectOf(drag.col, drag.r0, drag.r1) : null;
-  const selLabel = sel && rows[Math.min(sel.r0, sel.r1)] && rows[Math.max(sel.r0, sel.r1)] ? `${rows[Math.min(sel.r0, sel.r1)].start}-${rows[Math.max(sel.r0, sel.r1)].end}` : '';
+  const dragging = drag?.mode === 'drag' && drag.moving;
+  const fmtR = (r: TimeRange) => `${r.start}-${r.end}`;
 
   const commitRename = () => {
     if (!editing) return;
@@ -280,7 +304,7 @@ export function Timetable(props: TimetableProps) {
   };
 
   return (
-    <div className={`tt-wrap ${drag?.moving ? 'dragging' : ''}`} data-testid="timetable" ref={wrapRef} style={{ position: 'relative' }}>
+    <div className={`tt-wrap ${dragging ? 'dragging' : ''}`} data-testid="timetable" ref={wrapRef} style={{ position: 'relative' }}>
       {props.title && <div className="tt-title">{props.title}</div>}
       <table className={`tt ${dnd ? 'dnd' : ''}`} ref={tableRef} onMouseDown={onMouseDown} onAuxClick={(e) => e.button === 1 && e.preventDefault()}>
         <thead>
@@ -388,9 +412,24 @@ export function Timetable(props: TimetableProps) {
           ))}
         </tbody>
       </table>
-      {selRect && !drag?.moving && <div className="range-sel" style={selRect} data-testid="range-selection" data-range={selLabel} />}
-      {srcRect && <div className="drag-src" style={srcRect} />}
-      {dropRect && <div className="drop-target" style={dropRect} data-testid="drop-target" />}
+      {!dragging &&
+        ranges.map((r, k) => {
+          const st = rectOf(r.col, r);
+          return st && <div key={`s${k}`} className="range-sel" style={st} data-testid="range-selection" data-range={fmtR(r)} />;
+        })}
+      {dragging &&
+        drag.items.map((r, k) => {
+          const st = rectOf(r.col, r);
+          return st && <div key={`d${k}`} className="drag-src" style={st} />;
+        })}
+      {dragging &&
+        drag.target &&
+        drag.items
+          .filter((r) => r.col !== drag.target)
+          .map((r, k) => {
+            const st = rectOf(drag.target!, r);
+            return st && <div key={`t${k}`} className="drop-target" style={st} data-testid="drop-target" />;
+          })}
       {plan.notes.length > 0 && (
         <div className="notes">
           {plan.notes.map((n, i) => (
@@ -429,7 +468,7 @@ export function Legend() {
         <i style={{ boxShadow: 'inset 3px 0 0 var(--accent)' }} />
         Créneau déplacé
       </span>
-      <span className="muted">Glisser une case vers une autre personne pour intervertir · molette maintenue : sélectionner une partie</span>
+      <span className="muted">Glisser une case vers une autre personne pour intervertir · molette maintenue : sélectionner une partie · Maj : plusieurs blocs · Suppr : vider</span>
     </div>
   );
 }

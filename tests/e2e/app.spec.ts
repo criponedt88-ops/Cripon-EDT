@@ -35,7 +35,7 @@ async function dragTo(page: Page, from: { x: number; y: number }, to: { x: numbe
   await page.mouse.down();
   await page.mouse.move(from.x + 20, from.y, { steps: 3 });
   await page.mouse.move(to.x, to.y, { steps: 8 });
-  await expect(page.getByTestId('drop-target')).toBeVisible();
+  await expect(page.getByTestId('drop-target').first()).toBeVisible();
   await page.mouse.up();
 }
 
@@ -125,6 +125,52 @@ test('parcours du jour : contraintes → glisser-déposer → sauvegarde → exp
   await expect(page.getByTestId('constraints-dialog')).toHaveCount(0);
   await expect(page.getByTestId('timetable').locator('th', { hasText: 'REMPLAÇANT' })).toBeVisible();
 
+  expect(errors).toEqual([]);
+});
+
+test('sélection multiple avec Maj, glisser-déposer groupé et touche Suppr', async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await page.getByTestId('day-jeudi').click();
+  await page.getByTestId('absent-morgan').check();
+  await page.getByTestId('apply-constraints').click();
+  const tt = page.getByTestId('timetable');
+
+  // Maj + clic : deux blocs de l'absent sélectionnés
+  await tt.locator('td.uncovered', { hasText: /^Bureau$/ }).click({ modifiers: ['Shift'] });
+  await tt.locator('td.uncovered', { hasText: /^Permanence$/ }).first().click({ modifiers: ['Shift'] });
+  await expect(page.getByTestId('range-selection')).toHaveCount(2);
+  await expect(page.getByTestId('selection-bar')).toContainText('2 bloc(s)');
+  // Maj + clic sur un bloc déjà sélectionné : il est retiré, puis remis
+  await tt.locator('td.uncovered', { hasText: /^Permanence$/ }).first().click({ modifiers: ['Shift'] });
+  await expect(page.getByTestId('range-selection')).toHaveCount(1);
+  await tt.locator('td.uncovered', { hasText: /^Permanence$/ }).first().click({ modifiers: ['Shift'] });
+  await expect(page.getByTestId('range-selection')).toHaveCount(2);
+
+  // les deux blocs glissés ensemble vers CAMILLE
+  await dragTo(page, await point(page, /^MORGAN/, '7h40'), await point(page, /^CAMILLE$/, '8h00'));
+  await expect(page.getByTestId('drop-target')).toHaveCount(0);
+  await expect(tt.locator('td.moved', { hasText: /^Bureau$/ })).toHaveCount(1);
+  await expect(tt.locator('td.moved', { hasText: /^Permanence$/ })).toHaveCount(1);
+  await expect(tt.locator('td.uncovered', { hasText: /^Bureau$/ })).toHaveCount(0);
+
+  // Suppr : vide les blocs sélectionnés
+  await expect(tt.locator('td', { hasText: /^Passage DP$/ })).toHaveCount(1);
+  await tt.locator('td', { hasText: /^Passage DP$/ }).click({ modifiers: ['Shift'] });
+  await tt.locator('td', { hasText: /^Fermeture des portes$/ }).click({ modifiers: ['Shift'] });
+  await expect(page.getByTestId('range-selection')).toHaveCount(2);
+  await page.keyboard.press('Delete');
+  await expect(tt.locator('td', { hasText: /^Passage DP$/ })).toHaveCount(0);
+  await expect(tt.locator('td', { hasText: /^Fermeture des portes$/ })).toHaveCount(0);
+  await expect(page.getByTestId('range-selection')).toHaveCount(0);
+
+  // une seule case cliquée puis Suppr
+  await tt.locator('td', { hasText: /^Portail 17h15$/ }).click();
+  await page.keyboard.press('Delete');
+  await expect(tt.locator('td', { hasText: /^Portail 17h15$/ })).toHaveCount(0);
+  // annuler rétablit la case
+  await page.keyboard.press('Control+z');
+  await expect(tt.locator('td', { hasText: /^Portail 17h15$/ })).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 

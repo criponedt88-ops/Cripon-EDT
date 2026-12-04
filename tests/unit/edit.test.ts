@@ -179,3 +179,45 @@ describe('absences : créneaux non assurés', () => {
     expect([...after].some((id) => { const c = p.cells.find((x) => x.id === id)!; return c.col === target.id; })).toBe(false);
   });
 });
+
+describe('sélection multiple et touche Suppr', () => {
+  const at = (p: Plan, col: string, t: number) => p.cells.find((c) => c.col === col && c.start <= t && t < c.end);
+  it('vide plusieurs blocs, en coupant les cases qui débordent, sans toucher aux cases sombres', () => {
+    const p = base();
+    const [a, b] = p.columns.filter((c) => c.kind === 'aed').map((c) => c.id);
+    const cell = p.cells.find((c) => c.col === a && !c.dark && c.end - c.start >= 30)!;
+    const dark = p.cells.find((c) => c.dark)!;
+    const q = E.clearRanges(p, [
+      { col: a, start: cell.start, end: cell.start + 15 },
+      { col: b, start: 8 * 60, end: 9 * 60 },
+      { col: dark.col, start: dark.start, end: dark.end },
+    ]);
+    expect(at(q, a, cell.start)).toBeUndefined();
+    expect(paraText(at(q, a, cell.start + 15)!.paras)).toBe(paraText(cell.paras));
+    expect(q.cells.some((c) => c.col === b && !c.dark && c.start < 9 * 60 && 8 * 60 < c.end)).toBe(false);
+    expect(q.cells.some((c) => c.id === dark.id && c.dark)).toBe(true);
+  });
+
+  it('glisse plusieurs plages de colonnes différentes vers une même personne', () => {
+    const p = base();
+    const morgan = 'col_morgan';
+    const valerie = 'col_valerie';
+    const camille = 'col_camille';
+    // MORGAN 7h40-9h00 (bureau) et VALÉRIE 10h10-11h05 (permanence) → CAMILLE
+    const q = E.swapRanges(p, [
+      { from: morgan, to: camille, start: 7 * 60 + 40, end: 9 * 60 },
+      { from: valerie, to: camille, start: 10 * 60 + 10, end: 11 * 60 + 5 },
+    ]);
+    expect(paraText(at(q, camille, 8 * 60)!.paras)).toBe('Bureau');
+    expect(paraText(at(q, camille, 10 * 60 + 30)!.paras)).toBe('Permanence');
+    expect(paraText(at(q, morgan, 8 * 60 + 10)!.paras)).toBe('Aide bureau');
+    // deux plages aux mêmes heures vers la même personne : refusé
+    expect(() =>
+      E.swapRanges(p, [
+        { from: morgan, to: camille, start: 8 * 60, end: 9 * 60 },
+        { from: valerie, to: camille, start: 9 * 60, end: 9 * 60 + 30 },
+        { from: 'col_morgane', to: camille, start: 8 * 60 + 30, end: 8 * 60 + 45 },
+      ]),
+    ).toThrow(/se chevauchent/);
+  });
+});
