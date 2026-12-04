@@ -1,10 +1,11 @@
 /** Données fictives de démonstration et de test : aucun nom ni planning réel. */
+import { applyHouseRules } from '../domain/houseRules';
 import { inferHours } from '../import/normalizer';
 import { WEEKDAYS, type Weekday } from '../domain/time';
 import type { DayTemplate, Person } from '../domain/types';
 import templatesJson from './demoTemplates.json';
 
-export const DEMO_TEMPLATES = templatesJson as unknown as DayTemplate[];
+export const DEMO_TEMPLATES = (templatesJson as unknown as DayTemplate[]).map((t) => ({ ...t, plan: applyHouseRules(t.plan).plan }));
 
 const CPE_HOURS: Record<Weekday, [number, number]> = {
   lundi: [450, 990],

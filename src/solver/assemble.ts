@@ -1,7 +1,8 @@
 /** Reconstruit un planning affichable (grille) à partir d'une affectation. */
-import { autoParas, paraText, parseLabel, ROLES } from '../domain/roles';
+import { autoParas, paraText, parseLabel } from '../domain/roles';
 import { fmtRange, type Minute } from '../domain/time';
 import type { Deficit, GridCell, GridColumn, GridRow, Plan } from '../domain/types';
+import { FILLER_CUTS, FILLER_LABEL, fillerPolicy, isTourDesCours } from '../domain/houseRules';
 import { isAvailable, type CtxPerson, type DayContext, type Mission } from './context';
 
 export const APOURVOIR_COL = 'col_apourvoir';
@@ -160,14 +161,20 @@ export function assemblePlan(input: AssembleInput): { plan: Plan; deficits: Defi
   }
 
   // --- hors service (sombre) et temps libre
-  const fillerAt = (t0: Minute, t1: Minute): string => {
-    const aide = cells.filter((c) => c.start < t1 && t0 < c.end && parseLabel(paraText(c.paras)).roles.includes('AIDE_BUREAU')).length;
-    const gest = cells.filter((c) => c.start < t1 && t0 < c.end && parseLabel(paraText(c.paras)).roles.includes('GESTION')).length;
-    if (aide === 0) return ROLES.AIDE_BUREAU.canonical;
-    if (gest === 0) return ROLES.GESTION.canonical;
-    return ROLES.AIDE_BUREAU.canonical;
+  // consignes : ni aide bureau ni gestion 11h05-11h45 et 12h05-12h10, rien le midi,
+  // aide bureau pour toute personne sans poste de 11h45 à 12h05
+  const fillerAt = (t0: Minute, t1: Minute): string | null => {
+    const over = cells.filter((c) => !c.dark && c.start < t1 && t0 < c.end).map((c) => ({ c, roles: parseLabel(paraText(c.paras)).roles }));
+    const cours = over.filter((x) => x.c.start <= t0 && x.c.end >= t1 && isTourDesCours(x.roles));
+    const pol = fillerPolicy(t0, t1, {
+      aide: over.filter((x) => x.roles.includes('AIDE_BUREAU')).length,
+      gestion: over.filter((x) => x.roles.includes('GESTION')).length,
+      cours: new Set(cours.map((x) => x.c.col)).size,
+      toilettes: cours.filter((x) => x.roles.includes('TOILETTES')).length,
+    });
+    return pol ? FILLER_LABEL[pol] : null;
   };
-  const B = [...new Set([...ctx.boundaries, dayStart, dayEnd, ...cells.flatMap((c) => [c.start, c.end])])].filter((b) => b >= dayStart && b <= dayEnd).sort((a, b) => a - b);
+  const B = [...new Set([...ctx.boundaries, ...FILLER_CUTS, dayStart, dayEnd, ...cells.flatMap((c) => [c.start, c.end])])].filter((b) => b >= dayStart && b <= dayEnd).sort((a, b) => a - b);
   for (const p of ctx.persons) {
     const col = colOfPerson.get(p.id);
     if (!col || p.start === null) continue;
@@ -181,8 +188,22 @@ export function assemblePlan(input: AssembleInput): { plan: Plan; deficits: Defi
     };
     const flushFree = (t: Minute) => {
       if (freeStart !== null && t > freeStart && ctx.settings.fillFreeTime && t - freeStart >= 5 && freeStart >= dayStart + 10) {
-        const label = fillerAt(freeStart, t);
-        cells.push({ id: `${col}_${freeStart}_libre`, col, start: freeStart, end: t, paras: autoParas(label), origin: 'filler', pending: true, reason: 'Temps libre : aide bureau / gestion des entrées-sorties' });
+        const f0: Minute = freeStart;
+        const cuts = [f0, ...[...new Set([...FILLER_CUTS, ...cells.flatMap((c) => [c.start, c.end])])].filter((x) => x > f0 && x < t).sort((a, b) => a - b), t];
+        let seg: { s: Minute; e: Minute; label: string } | null = null;
+        const push = () => {
+          if (seg && seg.e - seg.s >= 5) cells.push({ id: `${col}_${seg.s}_libre`, col, start: seg.s, end: seg.e, paras: autoParas(seg.label), origin: 'filler', pending: true, reason: /cours/i.test(seg.label) ? 'Temps libre : complète les deux tours des cours' : 'Temps libre : aide bureau / gestion des entrées-sorties' });
+          seg = null;
+        };
+        for (let k = 0; k < cuts.length - 1; k++) {
+          const label = fillerAt(cuts[k], cuts[k + 1]);
+          if (label && seg && seg.label === label && seg.e === cuts[k]) seg.e = cuts[k + 1];
+          else {
+            push();
+            if (label) seg = { s: cuts[k], e: cuts[k + 1], label };
+          }
+        }
+        push();
       }
       freeStart = null;
     };

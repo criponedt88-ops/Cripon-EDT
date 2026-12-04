@@ -6,6 +6,7 @@
 import { paraText, parseLabel, ROLES, type RoleCode } from './roles';
 import { fmtRange, overlaps, type Minute } from './time';
 import type { Deficit, GridCell, Issue, Plan, RuleSettings } from './types';
+import { AIDE_BUREAU_WINDOW, cpePriority, isTourDesCours, MIDI, MIN_COURS, NO_FILLER, RECREATIONS } from './houseRules';
 import { effectiveInterval, isAvailable, missionParas, type DayContext, type Mission } from '../solver/context';
 
 export interface ValidateInput {
@@ -171,6 +172,7 @@ export function validatePlan(input: ValidateInput): Issue[] {
     rangInf: 'mise en rang côté infirmerie = titulaire de la permanence suivante',
     midi: 'chaîne de midi (permanence, repas-réfectoire, réfectoire)',
     fermeture: 'bureau puis fermeture des portes par le même titulaire',
+    bureauPerm: 'la personne de bureau est celle qui est en permanence de 11h à 11h45',
   };
   for (const l of ctx.links) {
     const a = mById.get(l.a);
@@ -179,7 +181,7 @@ export function validatePlan(input: ValidateInput): Issue[] {
     const ha = holderOf(a);
     const hb = holderOf(b);
     if (ha && hb && ha !== hb) {
-      add({ ruleId: `LIEN_${l.kind.toUpperCase()}`, severity: 'error', start: a.start, end: b.end, persons: [ha, hb], message: `Lien rompu : ${LINK_LABEL[l.kind]} (${personName(ha)} / ${personName(hb)}).` });
+      add({ ruleId: `LIEN_${l.kind.toUpperCase()}`, severity: 'error', start: a.start, end: b.end, persons: [ha, hb], message: `Lien rompu : ${LINK_LABEL[l.kind] ?? l.kind} (${personName(ha)} / ${personName(hb)}).` });
     }
   }
 
@@ -244,11 +246,82 @@ export function validatePlan(input: ValidateInput): Issue[] {
     }
   }
 
-  // 10. Suppressions secondaires proposées
+  // 10. Consignes de l'établissement
+  houseRuleIssues(infos, ctx, add);
+
+  // 11. Suppressions secondaires proposées
   for (const d of deficits.filter((x) => !x.mandatory)) {
     add({ ruleId: 'SECONDAIRE_SUPPRIME', severity: 'info', start: d.start, end: d.end, persons: [], missionId: d.missionId, message: `Proposition : « ${d.label} » ${fmtRange(d.start, d.end)} non assuré (secondaire, accord requis).` });
   }
   return issues;
+}
+
+function houseRuleIssues(infos: CellInfo[], ctx: DayContext, add: (i: Issue) => void) {
+  const cpe = ctx.persons.find((p) => p.kind === 'cpe');
+  const cours = infos.filter((i) => isTourDesCours(i.roles));
+  const coursAt = (a: Minute, b: Minute) => new Set(cours.filter((i) => i.start <= a && i.end >= b).map((i) => i.person)).size;
+
+  // récréations : 2 tours des cours dont un avec vigilance toilettes
+  for (const [a, b] of RECREATIONS) {
+    if (!ctx.missions.some((m) => isTourDesCours(m.roles) && overlaps(m.start, m.end, a, b))) continue;
+    const n = coursAt(a, b);
+    if (n < MIN_COURS) {
+      add({ ruleId: 'COURS_RECRE', severity: 'warning', start: a, end: b, persons: [], message: `Récréation ${fmtRange(a, b)} : ${n} tour(s) des cours au lieu de ${MIN_COURS}.` });
+    } else if (!cours.some((i) => i.start <= a && i.end >= b && i.roles.includes('TOILETTES'))) {
+      add({ ruleId: 'COURS_TOILETTES', severity: 'warning', start: a, end: b, persons: [], message: `Récréation ${fmtRange(a, b)} : aucun tour des cours « et vigilance toilettes ».` });
+    }
+  }
+
+  // midi : 2 tours des cours jusqu'à la mise en rang
+  const bounds = [...new Set([MIDI[0], MIDI[1], ...cours.flatMap((i) => [i.start, i.end]), ...ctx.missions.filter((m) => isTourDesCours(m.roles)).flatMap((m) => [m.start, m.end])])]
+    .filter((t) => t >= MIDI[0] && t <= MIDI[1])
+    .sort((x, y) => x - y);
+  let run: { a: Minute; b: Minute; n: number } | null = null;
+  const flush = () => {
+    if (run) add({ ruleId: 'COURS_MIDI', severity: 'warning', start: run.a, end: run.b, persons: [], message: `Midi ${fmtRange(run.a, run.b)} : ${run.n} tour(s) des cours au lieu de ${MIN_COURS}.` });
+    run = null;
+  };
+  for (let k = 0; k < bounds.length - 1; k++) {
+    const [a, b] = [bounds[k], bounds[k + 1]];
+    const planned = ctx.missions.some((m) => isTourDesCours(m.roles) && overlaps(m.start, m.end, a, b));
+    const n = coursAt(a, b);
+    if (planned && n < MIN_COURS) {
+      if (run && run.b === a && run.n === n) run.b = b;
+      else {
+        flush();
+        run = { a, b, n };
+      }
+    } else flush();
+  }
+  flush();
+
+  for (const ci of infos) {
+    if (ci.cell.origin === 'past') continue;
+    // aide bureau / gestion des entrées-sorties interdites sur certaines plages
+    if (ci.roles.length && ci.roles.every((r) => r === 'AIDE_BUREAU' || r === 'GESTION')) {
+      const bad = NO_FILLER.find((w) => overlaps(ci.start, ci.end, w[0], w[1])) ?? (ci.roles.includes('AIDE_BUREAU') && overlaps(ci.start, ci.end, MIDI[0], MIDI[1]) && !(ci.start >= AIDE_BUREAU_WINDOW[0] && ci.end <= AIDE_BUREAU_WINDOW[1]) ? MIDI : undefined);
+      if (bad) {
+        add({ ruleId: 'FILLER_INTERDIT', severity: 'warning', start: ci.start, end: ci.end, persons: [ci.person!], message: `« ${ci.text} » ${fmtRange(ci.start, ci.end)} : pas d'aide bureau ni de gestion des entrées-sorties ${bad === MIDI ? 'le temps du midi' : fmtRange(bad[0], bad[1])}.` });
+      }
+    }
+    // pas de « portillon puis bus » à 16h
+    if (ci.sequence && ci.roles.includes('PORTILLON') && ci.roles.includes('BUS') && overlaps(ci.start, ci.end, 15 * 60 + 55, 16 * 60 + 10) && /portillon[^]*?\bpuis\b[^]*?\bbus\b/i.test(ci.text)) {
+      add({ ruleId: 'PORTILLON_BUS', severity: 'error', start: ci.start, end: ci.end, persons: [ci.person!], message: `« ${ci.text} » ${fmtRange(ci.start, ci.end)} : pas de portillon puis bus à 16h.` });
+    }
+  }
+
+  // CPE : jamais de passage cantine ; remplacements limités
+  if (cpe && cpe.start !== null) {
+    const own = ctx.missions.filter((m) => m.refHolder === cpe.id);
+    for (const ci of infos.filter((i) => i.person === cpe.id && i.cell.origin !== 'past')) {
+      if (own.some((m) => m.start <= ci.start && m.end >= ci.end && ci.roles.every((r) => m.roles.includes(r)))) continue;
+      if (ci.roles.some((r) => r === 'DP' || r === 'REFECTOIRE')) {
+        add({ ruleId: 'CPE_CANTINE', severity: 'error', start: ci.start, end: ci.end, persons: [cpe.id], message: `CPE : pas de passage cantine (« ${ci.text} » ${fmtRange(ci.start, ci.end)}).` });
+      } else if (ci.roles.length && cpePriority(ci.roles, ci.start, ci.end, { permAllowed: true }) === null && !ci.roles.includes('PERM')) {
+        add({ ruleId: 'CPE_POSTE', severity: 'error', start: ci.start, end: ci.end, persons: [cpe.id], message: `CPE : « ${ci.text} » ${fmtRange(ci.start, ci.end)} hors des remplacements autorisés (portillons, tours des cours du midi, bureau de 11h à 11h45, permanence en dernier recours).` });
+      }
+    }
+  }
 }
 
 export function blockingIssues(issues: Issue[]): Issue[] {

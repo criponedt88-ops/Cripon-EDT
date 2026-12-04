@@ -32,8 +32,9 @@ export const ROLES: Record<RoleCode, RoleDef> = {
   DP: { code: 'DP', label: 'Passage DP', canonical: 'Passage DP', keyword: 'Passage DP', highlight: 'red', color: '#F5A5A5', kind: 'mandatory' },
   REFECTOIRE: { code: 'REFECTOIRE', label: 'Surveillance réfectoire', canonical: 'Surveillance réfectoire', keyword: 'Surveillance réfectoire', highlight: 'darkGray', color: '#C6CBD3', kind: 'mandatory' },
   COUR: { code: 'COUR', label: 'Tours des cours', canonical: 'Tours des cours', kind: 'mandatory' },
-  COUR1: { code: 'COUR1', label: 'Tour de cour 1', canonical: 'Tours de cour 1', kind: 'mandatory' },
-  COUR2: { code: 'COUR2', label: 'Tour de cour 2', canonical: 'Tours de cour 2', kind: 'mandatory' },
+  // « Tour de cour 1 / 2 » n'existent plus (consigne CPE) : codes conservés pour les anciennes données
+  COUR1: { code: 'COUR1', label: 'Tours des cours', canonical: 'Tours des cours', kind: 'mandatory' },
+  COUR2: { code: 'COUR2', label: 'Tours des cours', canonical: 'Tours des cours', kind: 'mandatory' },
   COUR_VS: { code: 'COUR_VS', label: 'Cour côté VS', canonical: 'Cour côté VS', kind: 'mandatory' },
   TOILETTES: { code: 'TOILETTES', label: 'Vigilance toilettes', canonical: 'Vigilance aux toilettes', kind: 'mandatory' },
   RANG: { code: 'RANG', label: 'Mise en rang', canonical: 'Mise en rang', kind: 'mandatory' },
@@ -70,8 +71,8 @@ const PATTERNS: [RegExp, RoleCode][] = [
   [/(mise|mises) (en )?rangs?\b[^,;]*infirmerie/, 'RANG_INF'],
   [/(mise|mises) (en )?rangs?\b[^,;]*\bvs\b/, 'RANG_VS'],
   [/(mise|mises) (en )?rangs?/, 'RANG'],
-  [/(tours?|cours?|surveillance) (de |des )?cours? ?1\b|\bcour ?1\b|\bcour1\b/, 'COUR1'],
-  [/(tours?|cours?) (de |des )?cours? ?2\b|\bcour ?2\b|\bcour2\b/, 'COUR2'],
+  // « Tour de cour 1 / 2 » : désormais simples « tours des cours »
+  [/(tours?|cours?|surveillance) (de |des |du )?cours? ?[12]\b|\bcour ?[12]\b/, 'COUR'],
   [/cours? (cote |côte )?vs\b/, 'COUR_VS'],
   [/tours? (de |des )?cours?|\bcours?\b/, 'COUR'],
   [/toilettes?/, 'TOILETTES'],
@@ -114,8 +115,8 @@ function rolesIn(text: string): RoleCode[] {
   found.sort((a, b) => a.pos - b.pos);
   const out: RoleCode[] = [];
   for (const f of found) if (!out.includes(f.code)) out.push(f.code);
-  // « Tours de cour 1 » reconnu → COUR générique superflu
-  if (out.some((c) => c === 'COUR1' || c === 'COUR2' || c === 'COUR_VS')) {
+  // « Cour côté VS » reconnu → COUR générique superflu
+  if (out.some((c) => c === 'COUR_VS')) {
     const i = out.indexOf('COUR');
     if (i >= 0) out.splice(i, 1);
   }

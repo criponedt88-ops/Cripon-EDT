@@ -131,6 +131,15 @@ Réglables dans **Paramètres → Règles et arbitrages** (valeurs par défaut) 
 - Mode extrême (seulement s'il réduit les manques) : 4 permanences, permanence CPE possible, plafond CPE levé, bus du soir réduit — chaque concession est listée et doit être acceptée.
 - Les missions non couvertes restent visibles dans la colonne **« À pourvoir »** ; une couverture masquée est une erreur bloquante.
 
+Consignes de l'établissement (appliquées automatiquement, non réglables) :
+
+- « Tour de cour 1 / 2 » n'existent plus : les modèles importés ou déjà enregistrés affichent **« Tours des cours »**.
+- Récréations : **2 tours des cours**, dont un « et vigilance toilettes ». Midi : **2 tours des cours** jusqu'à la mise en rang. Une personne libre complète si besoin.
+- **Pas d'aide bureau le midi.** Ni aide bureau ni gestion des entrées-sorties de **11h05 à 11h45** et de **12h05 à 12h10**. De **11h45 à 12h05**, toute personne sans poste défini est en aide bureau.
+- Pas de « portillon puis bus » à 16h (remplacé par « Bus » à l'import).
+- CPE : **jamais de passage cantine** (passage DP, réfectoire). Remplacements par ordre de priorité : portillons, tours des cours du midi, bureau de 11h à 11h45 (jamais un autre créneau de bureau), permanence en dernier recours (mode extrême).
+- La personne de bureau du matin est celle qui est en permanence de 11h à 11h45. La surveillance réfectoire de 11h45 se fait avec le repas du personnel. Repas habituel des AED : 11h10-11h45.
+
 ---
 
 ## Sauvegarde, historique, années scolaires

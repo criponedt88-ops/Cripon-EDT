@@ -1,4 +1,5 @@
 import { norm, slug } from '../domain/text';
+import { applyHouseRules } from '../domain/houseRules';
 import { parseRange, WEEKDAYS, type Minute, type Weekday, fmtRange } from '../domain/time';
 import { paraText, parseLabel } from '../domain/roles';
 import {
@@ -285,10 +286,13 @@ export function normalizeDocument(raw: RawDocument, fileName: string | null, exi
       issues.push({ level: 'warning', message: `Texte non reconnu : « ${paraText(c.paras)} » (${fmtRange(c.start, c.end)}) — mission personnalisée, rôle à préciser.`, cellId: c.id });
     }
   }
+  // 7. Consignes de l'établissement (tours des cours, portillon puis bus à 16h)
+  const house = applyHouseRules(plan);
+  for (const ch of house.changes) issues.push({ level: 'info', message: ch });
   const template: DayTemplate = {
     schemaVersion: SCHEMA_VERSION,
     weekday,
-    plan,
+    plan: house.plan,
     infoNotes,
     source: { fileName, importedAt: new Date().toISOString() },
     issues,

@@ -8,6 +8,7 @@ import { norm } from '../domain/text';
 import { fmt, fmtRange, overlaps, type Minute, type Weekday } from '../domain/time';
 import type { DayEvent, Deficit, GridCell, Para, Person, Plan, RuleSettings } from '../domain/types';
 import { inferHours } from '../import/normalizer';
+import { AED_MEAL, AIDE_BUREAU_WINDOW, MIDI, MIN_COURS, NO_FILLER, isTourDesCours, within } from '../domain/houseRules';
 
 export type MissionCategory = 'mandatory' | 'secondary' | 'personal' | 'custom';
 
@@ -61,7 +62,7 @@ export interface CtxPerson {
 export interface Link {
   a: string;
   b: string;
-  kind: 'couloirB' | 'couloirA' | 'rangInf' | 'midi' | 'fermeture';
+  kind: 'couloirB' | 'couloirA' | 'rangInf' | 'midi' | 'fermeture' | 'bureauPerm';
 }
 
 export interface InputConflict {
@@ -104,8 +105,6 @@ export interface ContextInput {
 }
 
 const DIVISIBLE: RoleCode[] = ['COUR', 'COUR1', 'COUR2', 'COUR_VS', 'TOILETTES', 'AIDE_BUREAU', 'GESTION', 'ORGANISATION', 'ACCUEIL'];
-const COUR_ROLES: RoleCode[] = ['COUR', 'COUR1', 'COUR2', 'TOILETTES', 'COUR_VS'];
-const MIDI: [Minute, Minute] = [12 * 60 + 5, 13 * 60 + 55];
 
 function isPrincipaleNote(t: string): boolean {
   return /^principale adjointe/.test(norm(t));
@@ -338,6 +337,17 @@ export function buildContext(input: ContextInput): DayContext {
     const morningBureau = roles.includes('BUREAU') && s <= 7 * 60 + 45 && !parsed.sequence;
     const cpeOnly = colKind === 'cpe' && roles.includes('BUS') && s < 9 * 60;
     const indivisible = !(roles.length > 0 && roles.every((r) => DIVISIBLE.includes(r)) && !parsed.sequence);
+    // consignes : aide bureau / gestion jamais sur 11h05-11h45 ni 12h05-12h10, pas d'aide bureau le midi
+    const pieces = fillerPieces(roles, s, e);
+    if (pieces) {
+      pieces.forEach(([a, b], k) =>
+        missions.push({
+          id: `m_${cell.id}_${k}`, parent: `m_${cell.id}`, start: a, end: b, paras, text, roles, category, indivisible: false,
+          meal, info, refHolder: holder, cpeOnly: false, aedOnly: false, morningBureau: false, cellId: null,
+        }),
+      );
+      continue;
+    }
     missions.push({
       id: `m_${cell.id}`,
       parent: `m_${cell.id}`,
@@ -356,6 +366,18 @@ export function buildContext(input: ContextInput): DayContext {
       morningBureau,
       cellId: cell.id,
       ...(cell.locked && holder ? { fixedHolder: holder, fixedReason: 'lock' as const } : {}),
+    });
+  }
+
+  // personnes ajoutées présentes au midi : repas habituel des AED (11h10-11h45)
+  for (const p of persons) {
+    if (!p.extra || p.kind !== 'aed' || p.start === null || p.end === null) continue;
+    if (!(p.start <= AED_MEAL[0] && p.end >= AED_MEAL[1] && p.end - p.start >= 5 * 60)) continue;
+    missions.push({
+      id: `m_repas_${p.id}`, parent: `m_repas_${p.id}`, start: AED_MEAL[0], end: AED_MEAL[1],
+      paras: autoParas('REPAS'), text: 'REPAS', roles: ['REPAS'], category: 'personal', indivisible: true,
+      meal: true, info: false, refHolder: p.id, cpeOnly: false, aedOnly: false, morningBureau: false,
+      cellId: null, added: true,
     });
   }
 
@@ -531,29 +553,25 @@ export function isAvailable(p: CtxPerson, s: Minute, e: Minute): boolean {
   return !p.blocks.some(([a, b]) => overlaps(a, b, s, e));
 }
 
-function courOnly(m: Mission): boolean {
-  return m.roles.length > 0 && m.roles.every((r) => COUR_ROLES.includes(r)) && !m.roles.includes('COUR_VS');
-}
-
 function courRank(m: Mission): number {
-  if (m.roles.includes('COUR1')) return 0;
-  if (m.roles.includes('COUR')) return 1;
-  return 2;
+  // « et vigilance toilettes » d'abord : jamais classé en surplus
+  return m.roles.includes('TOILETTES') ? 0 : 1;
 }
 
-/** Postes de surplus : 3e cour, 2e cour midi, rang ou couloir supplémentaire. */
+/**
+ * Postes de surplus : au-delà de 2 tours des cours simultanés (récréations, midi et
+ * autres moments), rang ou couloir supplémentaire.
+ */
 export function classifySurplus(missions: Mission[]): void {
   const mand = missions.filter((m) => m.category === 'mandatory');
-  // cours
-  const cours = mand.filter(courOnly);
+  // tours des cours : toujours 2 (récréations et midi jusqu'à la mise en rang)
+  const cours = mand.filter((m) => isTourDesCours(m.roles));
   for (const m of cours) {
     const concurrent = cours.filter((o) => overlaps(o.start, o.end, m.start, m.end)).sort((a, b) => courRank(a) - courRank(b) || a.start - b.start || (a.id < b.id ? -1 : 1));
-    const inMidi = m.start >= MIDI[0] && m.end <= MIDI[1];
-    const keep = inMidi ? 1 : 2;
     const idx = concurrent.indexOf(m);
-    if (idx >= keep) {
+    if (idx >= MIN_COURS) {
       m.category = 'secondary';
-      m.surplusReason = inMidi ? '2e tour de cour midi' : '3e tour de cour';
+      m.surplusReason = within(m.start, m.end, MIDI) ? '3e tour des cours (midi)' : '3e tour des cours';
     }
   }
   // rangs
@@ -597,9 +615,27 @@ export function detectLinks(missions: Mission[]): Link[] {
       // chaîne de midi : permanence -> repas+réfectoire -> réfectoire
       if (has(a, 'PERM') && b.meal && has(b, 'REFECTOIRE') && b.start === a.end) push(a, b, 'midi');
       if (a.meal && has(a, 'REFECTOIRE') && has(b, 'REFECTOIRE') && !b.meal && b.start === a.end) push(a, b, 'midi');
+      // la personne du bureau du matin assure la permanence de 11h à 11h45
+      if (has(a, 'BUREAU') && has(b, 'PERM') && a.end >= 10 * 60 + 55 && a.end <= 11 * 60 + 10 && b.start >= 11 * 60 && b.start <= 11 * 60 + 15 && b.end <= 11 * 60 + 45) push(a, b, 'bureauPerm');
       // bureau -> fermeture des portes
       if (has(a, 'BUREAU') && has(b, 'FERMETURE') && b.start === a.end) push(a, b, 'fermeture');
     }
   }
   return links;
+}
+
+/**
+ * Découpe une mission d'aide bureau / gestion des entrées-sorties hors des plages interdites.
+ * Retourne null si la mission n'est pas concernée ou reste intacte.
+ */
+export function fillerPieces(roles: RoleCode[], s: Minute, e: Minute): [Minute, Minute][] | null {
+  if (!roles.length || !roles.every((r) => r === 'AIDE_BUREAU' || r === 'GESTION')) return null;
+  const banned: [Minute, Minute][] = [...NO_FILLER];
+  if (roles.includes('AIDE_BUREAU')) banned.push([AIDE_BUREAU_WINDOW[1], MIDI[1]]);
+  if (!banned.some(([a, b]) => s < b && a < e)) return null;
+  let out: [Minute, Minute][] = [[s, e]];
+  for (const [a, b] of banned) {
+    out = out.flatMap(([x, y]): [Minute, Minute][] => (y <= a || b <= x ? [[x, y]] : ([[x, a], [b, y]] as [Minute, Minute][]).filter(([u, v]) => v - u >= 5)));
+  }
+  return out;
 }

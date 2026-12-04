@@ -6,7 +6,7 @@ import { APOURVOIR_COL } from '../../solver/assemble';
 import { RunsView } from './Timetable';
 import { TimeInput } from './widgets';
 
-const QUICK: RoleCode[] = ['PERM', 'BUREAU', 'PORTILLON', 'PORTAIL', 'BUS', 'REPAS', 'DP', 'REFECTOIRE', 'COUR1', 'COUR2', 'RANG_INF', 'RANG_VS', 'COULOIR_A', 'COULOIR_B', 'AIDE_BUREAU', 'GESTION'];
+const QUICK: RoleCode[] = ['PERM', 'BUREAU', 'PORTILLON', 'PORTAIL', 'BUS', 'REPAS', 'DP', 'REFECTOIRE', 'COUR', 'TOILETTES', 'RANG_INF', 'RANG_VS', 'COULOIR_A', 'COULOIR_B', 'AIDE_BUREAU', 'GESTION'];
 
 export type EditAction =
   | { kind: 'text'; text: string }

@@ -9,6 +9,7 @@ import type { Minute } from '../domain/time';
 import type { RoleCode } from '../domain/roles';
 import { isAvailable, type CtxPerson, type DayContext, type Mission } from './context';
 import { LpModel, type Term } from './lp';
+import { cpePriority } from '../domain/houseRules';
 
 export type Mode = 'normal' | 'extreme';
 
@@ -53,11 +54,18 @@ function canHold(p: CtxPerson, m: Mission, rules: ModeRules): boolean {
   if (m.category === 'personal' || m.category === 'custom') return m.refHolder === p.id;
   if (m.cpeOnly && p.kind !== 'cpe') return false;
   if (m.aedOnly && p.kind !== 'aed') return false;
-  if (p.kind === 'cpe' && m.roles.includes('PERM') && !rules.cpePerm) return false;
-  if (p.kind === 'cpe' && m.morningBureau) return false;
+  if (p.kind === 'cpe' && m.refHolder !== p.id) {
+    // CPE : portillons en priorité, tours des cours du midi, bureau 11h-11h45 ; permanence en dernier recours
+    if (m.morningBureau) return false;
+    if (cpePriority(m.roles, m.start, m.end, { permAllowed: rules.cpePerm }) === null) return false;
+  }
   if (m.roles.some((r: RoleCode) => p.forbidden.includes(r))) return false;
-  // repas combiné : seulement le titulaire, ou une personne autorisée à déplacer son repas
-  if (m.meal && m.refHolder !== p.id && !p.mealMovable) return false;
+  if (m.meal && m.refHolder !== p.id) {
+    if (p.kind === 'cpe') return false;
+    // la surveillance réfectoire de 11h45 se fait avec le repas : un AED peut la reprendre
+    // en renonçant à son repas habituel ; sinon, seulement si son repas est déplaçable
+    if (!m.roles.includes('REFECTOIRE') && !p.mealMovable) return false;
+  }
   return true;
 }
 
@@ -208,16 +216,18 @@ export function buildMilp(ctx: DayContext, mode: Mode): MilpBuild {
   // --- repas : exactement un repas pour chaque personne qui en avait un
   for (const p of persons) {
     const own = missions.filter((m) => m.meal && m.refHolder === p.id && xOf.has(`${p.id}|${m.id}`));
-    if (own.length === 0) continue;
-    const options = p.mealMovable ? missions.filter((m) => m.meal && xOf.has(`${p.id}|${m.id}`)) : own;
-    model.add(options.map((m) => ({ v: xOf.get(`${p.id}|${m.id}`)!, c: 1 })), '=', 1, 'meal');
+    // options : son repas, les repas combinés avec la surveillance réfectoire, tout repas s'il est déplaçable
+    const options = missions.filter((m) => m.meal && xOf.has(`${p.id}|${m.id}`));
+    if (!options.length) continue;
+    model.add(options.map((m) => ({ v: xOf.get(`${p.id}|${m.id}`)!, c: 1 })), own.length ? '=' : '<=', 1, 'meal');
   }
 
   // --- CPE : minutes ajoutées et plafond de missions supplémentaires
   const cpe = persons.find((p) => p.kind === 'cpe');
   if (cpe) {
     const added = missions.filter((m) => m.refHolder !== cpe.id && m.category !== 'personal' && xOf.has(`${cpe.id}|${m.id}`));
-    for (const m of added) objectives.cpe.push({ v: xOf.get(`${cpe.id}|${m.id}`)!, c: m.end - m.start });
+    // priorités : portillon (1) < tours des cours du midi (2) < bureau 11h-11h45 (3) < permanence (5)
+    for (const m of added) objectives.cpe.push({ v: xOf.get(`${cpe.id}|${m.id}`)!, c: (m.end - m.start) * (cpePriority(m.roles, m.start, m.end, { permAllowed: true }) ?? 4) });
     if (rules.cpeCap !== null && added.length) {
       const parents = new Map<string, string>();
       for (const m of added) {

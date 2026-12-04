@@ -1,4 +1,5 @@
 /** État applicatif partagé : dépôt, année active, personnes, modèles, règles, notifications. */
+import { applyHouseRules } from '../domain/houseRules';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { WEEKDAYS, schoolYearOf, todayParis, type Weekday } from '../domain/time';
 import { DEFAULT_RULES, type Person, type RuleSettings } from '../domain/types';
@@ -60,7 +61,11 @@ export function AppProvider(props: { repo: Repository; userLabel: string; demo: 
       setPeople(pp.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'cpe' ? 1 : -1)));
       setRules({ ...DEFAULT_RULES, ...(rr ?? {}) });
       const t: Partial<Record<Weekday, TemplateRecord | null>> = {};
-      WEEKDAYS.forEach((wd, i) => (t[wd] = tt[i]));
+      // les modèles déjà enregistrés suivent les consignes actuelles (« Tours des cours »…)
+      WEEKDAYS.forEach((wd, i) => {
+        const r = tt[i];
+        t[wd] = r ? { ...r, template: { ...r.template, plan: applyHouseRules(r.template.plan).plan } } : r;
+      });
       setTemplates(t);
     },
     [repo],
