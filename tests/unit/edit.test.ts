@@ -95,3 +95,87 @@ describe('édition manuelle', () => {
     expect(p.cells.some((x) => x.col === a.col && x.start === a.start && paraText(x.paras) === 'Bureau')).toBe(true);
   });
 });
+
+describe('glisser-déposer : intervertir sur une plage horaire', () => {
+  /** Deux colonnes sans case sombre sur une même plage commune. */
+  function pairWithCommonRange(p: Plan) {
+    const aeds = p.columns.filter((c) => c.kind === 'aed' && c.personId);
+    for (const a of aeds)
+      for (const b of aeds) {
+        if (a.id === b.id) continue;
+        const cell = p.cells
+          .filter((c) => c.col === a.id && !c.dark && c.end - c.start >= 30)
+          .find((c) => !p.cells.some((x) => (x.col === a.id || x.col === b.id) && x.dark && x.start < c.end && c.start < x.end));
+        if (cell) return { a: a.id, b: b.id, cell };
+      }
+    throw new Error('aucune paire');
+  }
+  const texts = (p: Plan, col: string, s: number, e: number) =>
+    p.cells.filter((c) => c.col === col && c.start < e && s < c.end).sort((x, y) => x.start - y.start).map((c) => `${Math.max(c.start, s)}-${Math.min(c.end, e)}:${paraText(c.paras)}`);
+
+  it('intervertit les créneaux des deux personnes sur les mêmes horaires', () => {
+    const p = base();
+    const { a, b, cell } = pairWithCommonRange(p);
+    const beforeA = texts(p, a, cell.start, cell.end);
+    const beforeB = texts(p, b, cell.start, cell.end);
+    const q = E.swapRange(p, a, b, cell.start, cell.end);
+    expect(texts(q, b, cell.start, cell.end)).toEqual(beforeA);
+    expect(texts(q, a, cell.start, cell.end)).toEqual(beforeB);
+    // en dehors de la plage, rien ne change
+    expect(texts(q, a, 0, cell.start)).toEqual(texts(p, a, 0, cell.start));
+    expect(texts(q, b, cell.end, 24 * 60)).toEqual(texts(p, b, cell.end, 24 * 60));
+    // aucun chevauchement
+    for (const col of [a, b]) {
+      const cs = q.cells.filter((c) => c.col === col).sort((x, y) => x.start - y.start);
+      for (let i = 0; i < cs.length - 1; i++) expect(cs[i].end).toBeLessThanOrEqual(cs[i + 1].start);
+    }
+  });
+
+  it('coupe une case pour ne déplacer qu’une partie (sélection à la molette)', () => {
+    const p = base();
+    const { a, b, cell } = pairWithCommonRange(p);
+    const mid = cell.start + 15;
+    const q = E.swapRange(p, a, b, cell.start, mid);
+    const rest = q.cells.find((c) => c.col === a && c.start === mid && c.end === cell.end)!;
+    expect(paraText(rest.paras)).toBe(paraText(cell.paras));
+    expect(q.cells.some((c) => c.col === b && c.start === cell.start && c.end === mid && paraText(c.paras) === paraText(cell.paras))).toBe(true);
+  });
+
+  it('refuse un échange avec une personne hors service sur la plage', () => {
+    const p = base();
+    const dark = p.cells.find((c) => c.dark && p.columns.find((x) => x.id === c.col)?.kind === 'aed')!;
+    const other = p.columns.find((c) => c.kind === 'aed' && c.id !== dark.col)!;
+    expect(() => E.swapRange(p, other.id, dark.col, dark.start, dark.end)).toThrow(/hors service/);
+  });
+
+  it('renomme une colonne', () => {
+    const p = base();
+    const col = colOf(p, 1);
+    const q = E.renameColumn(p, col, 'REMPLAÇANT');
+    expect(q.columns.find((c) => c.id === col)!.header).toBe('REMPLAÇANT');
+    expect(() => E.renameColumn(p, col, '  ')).toThrow(E.EditError);
+  });
+});
+
+describe('absences : créneaux non assurés', () => {
+  it('met en évidence les créneaux de l’absent, puis plus après échange', async () => {
+    const { uncoveredCells } = await import('../../src/domain/absences');
+    const { demoPeople } = await import('../../src/demo/demoData');
+    const people = demoPeople();
+    let p = base();
+    const col = p.columns.find((c) => c.kind === 'aed' && c.personId && !c.candidates)!;
+    const events = [{ id: 'f_abs', type: 'absence' as const, person: col.personId!, allDay: true as const }];
+    const before = uncoveredCells(p, events, people);
+    const own = p.cells.filter((c) => c.col === col.id && !c.dark && c.paras.length);
+    expect(before.size).toBe(own.length);
+    // départ à 12h : seuls les créneaux de l'après-midi
+    const dep = uncoveredCells(p, [{ id: 'f_dep', type: 'departure', person: col.personId!, at: 12 * 60 }], people);
+    expect(dep.size).toBe(own.filter((c) => c.end > 12 * 60).length);
+    // un créneau glissé vers une autre personne n'est plus « non assuré »
+    const target = p.columns.find((c) => c.kind === 'aed' && c.id !== col.id && !c.candidates)!;
+    const cell = own.find((c) => !p.cells.some((x) => x.col === target.id && x.dark && x.start < c.end && c.start < x.end))!;
+    p = E.swapRange(p, col.id, target.id, cell.start, cell.end);
+    const after = uncoveredCells(p, events, people);
+    expect([...after].some((id) => { const c = p.cells.find((x) => x.id === id)!; return c.col === target.id; })).toBe(false);
+  });
+});

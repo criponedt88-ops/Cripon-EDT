@@ -1,16 +1,12 @@
-/** Écran du jour : planning éditable, contraintes, génération, comparaison, validation, sauvegarde, exports. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+/** Écran du jour : contraintes (absences), puis édition manuelle du planning par glisser-déposer. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { absenceLabel, uncoveredCells } from '../../domain/absences';
 import * as E from '../../domain/edit';
 import { fmt, fmtRange, longDate, weekdayOf } from '../../domain/time';
-import type { DayEvent, DayVersion, Deficit, GridCell, GridRow, Issue, Para, Person, Plan, Solution } from '../../domain/types';
-import { blockingIssues, issueKey, validatePlan } from '../../domain/validator';
+import type { DayVersion, GridRow, Para, Person, Plan } from '../../domain/types';
 import { exportFileName } from '../../exports/common';
-import { APOURVOIR_COL, rebuildAPourvoir } from '../../solver/assemble';
-import { runSolver, type SolveHandle } from '../../solver/client';
-import { buildContext } from '../../solver/context';
-import { referenceKeys, type GenerateInput, type GenerateResult } from '../../solver/generate';
+import { APOURVOIR_COL } from '../../solver/assemble';
 import { CellEditor, type EditAction } from '../components/CellEditor';
-import { Comparator, type ChooseResult } from '../components/Comparator';
 import { ConstraintsDialog, describeEvent, type ConstraintsValue } from '../components/ConstraintsDialog';
 import { Legend, Timetable } from '../components/Timetable';
 import { Dialog, download } from '../components/widgets';
@@ -18,12 +14,6 @@ import { go } from '../router';
 import { useApp } from '../state';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-
-interface Meta {
-  profile: Solution['profile'] | null;
-  solverStatus: DayVersion['solverStatus'];
-  mode: 'normal' | 'extreme';
-}
 
 export function DayPage({ date }: { date: string }) {
   const app = useApp();
@@ -36,27 +26,15 @@ export function DayPage({ date }: { date: string }) {
   const [people, setPeople] = useState<Person[]>(app.people);
   const [hist, setHist] = useState<E.EditHistory | null>(null);
   const [constraints, setConstraints] = useState<ConstraintsValue>({ text: '', events: [] });
-  const [deficits, setDeficits] = useState<Deficit[]>([]);
-  const [meta, setMeta] = useState<Meta>({ profile: 'REF', solverStatus: 'reference', mode: 'normal' });
-  const [acceptedKeys, setAcceptedKeys] = useState<string[]>([]);
-  const [exceptions, setExceptions] = useState<DayVersion['exceptions']>([]);
   const [dirty, setDirty] = useState(false);
 
   const [showConstraints, setShowConstraints] = useState(false);
-  const [result, setResult] = useState<GenerateResult | null>(null);
-  const [showCompare, setShowCompare] = useState(false);
-  const [progress, setProgress] = useState<{ stage: string; level?: number; levels?: number; started: number } | null>(null);
-  const handle = useRef<SolveHandle | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [emptySel, setEmptySel] = useState<{ col: string; row: GridRow } | null>(null);
   const [swapFrom, setSwapFrom] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<Para[] | null>(null);
-  const [hideAPourvoir, setHideAPourvoir] = useState(!app.rules.showAPourvoir);
-  const [saveDlg, setSaveDlg] = useState<{ blocking: Issue[]; motif: string; label: string } | null>(null);
+  const [saveDlg, setSaveDlg] = useState<{ label: string } | null>(null);
   const [printDlg, setPrintDlg] = useState(false);
-  const [sideTab, setSideTab] = useState<'alertes' | 'changements' | 'journal'>('alertes');
-  const [changes, setChanges] = useState<Solution['changes']>([]);
-  const [lastProtect, setLastProtect] = useState<string[]>([]);
 
   // ---- chargement
   useEffect(() => {
@@ -71,9 +49,6 @@ export function DayPage({ date }: { date: string }) {
           setPeople(mergePeople(v.people, app.people));
           setHist(E.historyInit(v.plan));
           setConstraints({ text: v.constraintsText, events: v.events });
-          setDeficits(v.deficits);
-          setMeta({ profile: v.profile, solverStatus: v.solverStatus, mode: 'normal' });
-          setExceptions(v.exceptions);
         } else if (reference) {
           setHist(E.historyInit(clone(reference)));
           setShowConstraints(true);
@@ -89,43 +64,18 @@ export function DayPage({ date }: { date: string }) {
     };
   }, [date]);
 
-  useEffect(() => () => handle.current?.cancel(), []);
-
   const plan = hist?.present ?? null;
 
-  // ---- validation en continu
-  const refKeys = useMemo(() => {
-    if (!reference) return new Set<string>();
-    try {
-      return referenceKeys({ reference, people, date, settings: app.rules }).keys;
-    } catch {
-      return new Set<string>();
+  // ---- créneaux non assurés (absences)
+  const uncovered = useMemo(() => (plan ? uncoveredCells(plan, constraints.events, people) : new Set<string>()), [plan, constraints.events, people]);
+  const absentCols = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of plan?.columns ?? []) {
+      const l = absenceLabel(c, constraints.events, people);
+      if (l) m.set(c.id, l);
     }
-  }, [reference, people, date, app.rules]);
-
-  const issues: Issue[] = useMemo(() => {
-    if (!plan || !reference) return [];
-    try {
-      const ctx = buildContext({ base: reference, people, date, events: constraints.events, settings: app.rules });
-      return validatePlan({ plan, ctx, deficits, mode: meta.mode, referenceKeys: refKeys, acceptedKeys: new Set(acceptedKeys) });
-    } catch (e) {
-      return [{ ruleId: 'VALIDATION', severity: 'warning', start: 0, end: 0, persons: [], message: `Vérification impossible : ${(e as Error).message}` }];
-    }
-  }, [plan, reference, people, date, constraints.events, app.rules, deficits, meta.mode, refKeys, acceptedKeys]);
-
-  const flagged = useMemo(() => {
-    const s = new Set<string>();
-    if (!plan) return s;
-    const colOf = new Map(plan.columns.map((c) => [c.personId, c.id]));
-    for (const i of issues) {
-      if (i.severity === 'info' || i.inReference || i.accepted) continue;
-      for (const p of i.persons) {
-        const col = colOf.get(p);
-        for (const c of plan.cells) if (c.col === col && c.start < Math.max(i.end, i.start + 1) && i.start < c.end) s.add(c.id);
-      }
-    }
-    return s;
-  }, [issues, plan]);
+    return m;
+  }, [plan, constraints.events, people]);
 
   const pendingCount = plan?.cells.filter((c) => c.pending).length ?? 0;
 
@@ -136,10 +86,11 @@ export function DayPage({ date }: { date: string }) {
         if (!h) return h;
         try {
           const next = fn(h.present);
+          if (next === h.present) return h;
           setDirty(true);
           return E.historyPush(h, next, label);
         } catch (e) {
-          app.notify(e instanceof E.EditError ? e.message : `Édition impossible : ${(e as Error).message}`, 'error');
+          setTimeout(() => app.notify(e instanceof E.EditError ? e.message : `Édition impossible : ${(e as Error).message}`, 'error'), 0);
           return h;
         }
       });
@@ -147,6 +98,7 @@ export function DayPage({ date }: { date: string }) {
     [app],
   );
 
+  const header = (col: string) => plan?.columns.find((x) => x.id === col)?.header || 'CPE';
   const selCell = plan?.cells.find((c) => c.id === selected) ?? null;
 
   const onAction = (a: EditAction) => {
@@ -168,8 +120,7 @@ export function DayPage({ date }: { date: string }) {
         return;
     }
     if (!c) return;
-    const who = plan.columns.find((x) => x.id === c.col)?.header || 'CPE';
-    const tag = `${who} ${fmtRange(c.start, c.end)}`;
+    const tag = `${header(c.col)} ${fmtRange(c.start, c.end)}`;
     switch (a.kind) {
       case 'text':
         return apply((p) => E.setCellText(p, c.id, a.text), `Texte modifié (${tag})`);
@@ -186,10 +137,8 @@ export function DayPage({ date }: { date: string }) {
         if (!next) return app.notify('Aucune case contiguë en dessous dans cette colonne.', 'error');
         return apply((p) => E.mergeCells(p, c.id, next.id), `Fusion ${tag}`);
       }
-      case 'move': {
-        const to = plan.columns.find((x) => x.id === a.toCol)?.header || 'CPE';
-        return apply((p) => E.moveCell(p, c.id, a.toCol), `Déplacé ${tag} → ${to}`);
-      }
+      case 'move':
+        return apply((p) => E.swapRange(p, c.col, a.toCol, c.start, c.end), `Interverti ${tag} ↔ ${header(a.toCol)}`);
       case 'paste':
         if (clipboard) apply((p) => E.pasteInto(p, c.id, clipboard), `Collé (${tag})`);
         return;
@@ -199,7 +148,7 @@ export function DayPage({ date }: { date: string }) {
     }
   };
 
-  const onCellClick = (cell: GridCell) => {
+  const onCellClick = (cell: { id: string; col: string }) => {
     if (cell.col === APOURVOIR_COL) return;
     if (swapFrom && swapFrom !== cell.id) {
       const a = swapFrom;
@@ -212,91 +161,27 @@ export function DayPage({ date }: { date: string }) {
     setEmptySel(null);
   };
 
-  // ---- génération
-  const startGenerate = (v: ConstraintsValue, opts: { protect?: string[] } = {}) => {
-    if (!reference || !plan) return;
-    setShowConstraints(false);
-    setConstraints(v);
-    const regen = v.events.find((e) => e.type === 'regenerateFrom');
-    const input: GenerateInput = {
-      base: regen ? plan : reference,
-      reference,
-      people,
-      date,
-      events: v.events,
-      settings: app.rules,
-      previousDeficits: regen ? deficits : undefined,
-      acceptedKeys,
-      protect: opts.protect ?? [],
-    };
-    setLastProtect(opts.protect ?? []);
-    const started = Date.now();
-    setProgress({ stage: 'Préparation…', started });
-    const h = runSolver(input, (stage, level, levels) => setProgress({ stage, level, levels, started }));
-    handle.current = h;
-    h.promise
-      .then((r) => {
-        setResult(r);
-        setShowCompare(true);
-        if (r.blocked) app.notify('Génération bloquée : conflit de saisie à résoudre.', 'error');
-      })
-      .catch((e: Error) => {
-        if ((e as { name?: string }).name !== 'AbortError') app.notify(`${e.message} La dernière version valide est conservée.`, 'error');
-        else app.notify('Calcul annulé. La dernière version est conservée.');
-      })
-      .finally(() => {
-        setProgress(null);
-        handle.current = null;
-      });
-  };
-
-  const useReference = () => {
-    if (!reference) return;
-    setShowConstraints(false);
-    setHist((h) => E.historyPush(h ?? E.historyInit(reference), clone(reference), 'Planning habituel conservé'));
-    setDeficits([]);
-    setChanges([]);
-    setMeta({ profile: 'REF', solverStatus: 'reference', mode: 'normal' });
-    setDirty(true);
-  };
-
-  const onChoose = (c: ChooseResult) => {
-    setShowCompare(false);
-    if (c.rerun) {
-      startGenerate(constraints, { protect: [...lastProtect, ...c.refused] });
-      return;
-    }
-    const s = c.solution;
-    const refused = new Set(c.refused);
-    const defs = s.deficits.map((d) => (d.suppression ? { ...d, confirmed: !refused.has(d.missionId) } : d));
-    const p = rebuildAPourvoir(clone(s.plan), defs);
-    setHist((h) => E.historyPush(h ?? E.historyInit(p), p, `Proposition ${s.profile}${s.mode === 'extreme' ? ' (mode extrême)' : ''} retenue`));
-    setDeficits(defs);
-    setChanges(s.changes);
-    setMeta({ profile: s.profile, solverStatus: s.status, mode: s.mode });
-    if (s.mode === 'extreme') setExceptions((x) => [...x, ...s.concessions.map((m) => ({ ruleId: 'MODE_EXTREME', message: m, motif: 'Concession confirmée (mode extrême)', start: 0 }))]);
+  const onSwapRange = (from: string, to: string, start: number, end: number) => {
     setSelected(null);
-    setSideTab('changements');
-    setDirty(true);
-    app.notify(`Proposition ${s.profile} appliquée. Cases modifiées à valider (OK).`);
+    setEmptySel(null);
+    apply((p) => E.swapRange(p, from, to, start, end), `Interverti ${header(from)} ↔ ${header(to)} ${fmtRange(start, end)}`);
   };
 
-  const resolveConflict = (cellId: string) => {
-    apply((p) => E.unlockCell(p, cellId), 'Déverrouillage pour résoudre un conflit');
-    setResult((r) => (r ? { ...r, conflicts: r.conflicts.filter((x) => x.cellId !== cellId) } : r));
+  // ---- contraintes : mise en évidence des créneaux non assurés
+  const applyConstraints = (v: ConstraintsValue) => {
+    setShowConstraints(false);
+    const changed = JSON.stringify(v.events) !== JSON.stringify(constraints.events);
+    setConstraints(v);
+    if (changed) setDirty(true);
+    const n = plan ? uncoveredCells(plan, v.events, people).size : 0;
+    app.notify(n ? `${n} créneau(x) non assuré(s) mis en évidence : les faire glisser vers une autre personne.` : 'Aucun créneau non assuré.');
   };
 
   // ---- sauvegarde
-  const askSave = () => {
-    if (!plan) return;
-    const blocking = blockingIssues(issues);
-    setSaveDlg({ blocking, motif: '', label: '' });
-  };
-
   const doSave = async () => {
     if (!plan || !weekday || !saveDlg) return;
-    const ex = [...exceptions, ...saveDlg.blocking.map((i) => ({ ruleId: i.ruleId, message: i.message, motif: saveDlg.motif.trim(), start: i.start }))];
     const status: DayVersion['status'] = pendingCount === 0 ? 'valide' : 'brouillon';
+    const edited = JSON.stringify(plan) !== JSON.stringify(reference);
     try {
       const v = await app.repo.saveDayVersion(app.yearId, {
         schemaVersion: 1,
@@ -306,19 +191,18 @@ export function DayPage({ date }: { date: string }) {
         templateVersionId: tpl?.versionId ?? null,
         people,
         plan,
-        constraintsText: constraints.text,
+        constraintsText: '',
         events: constraints.events,
         status,
-        deficits,
-        exceptions: ex,
-        solverStatus: meta.solverStatus,
-        profile: meta.profile,
+        deficits: [],
+        exceptions: saved?.exceptions ?? [],
+        solverStatus: 'reference',
+        profile: edited ? 'MANUAL' : 'REF',
         createdAt: new Date().toISOString(),
         parentVersionId: saved?.id ?? null,
         label: saveDlg.label.trim() || (status === 'valide' ? 'Version validée' : 'Brouillon'),
       });
       setSaved(v);
-      setExceptions(ex);
       setSaveDlg(null);
       setDirty(false);
       app.notify(status === 'valide' ? 'Version validée enregistrée.' : `Brouillon enregistré (${pendingCount} case(s) non validée(s)).`);
@@ -327,16 +211,27 @@ export function DayPage({ date }: { date: string }) {
     }
   };
 
-  // ---- exports
+  // ---- exports : la mention d'absence figure dans l'en-tête
+  const exportPlan = (): Plan | null => {
+    if (!plan) return null;
+    const p = clone(plan);
+    for (const c of p.columns) {
+      const l = absentCols.get(c.id);
+      if (l) c.header = `${c.header || 'CPE'} (${l})`;
+    }
+    return p;
+  };
   const doWord = async () => {
-    if (!plan) return;
+    const p = exportPlan();
+    if (!p) return;
     const { exportWord } = await import('../../exports/word');
-    download(exportFileName(date, 'docx'), await exportWord(plan, { date, hideAPourvoir }));
+    download(exportFileName(date, 'docx'), await exportWord(p, { date, hideAPourvoir: true }));
   };
   const doPdf = async () => {
-    if (!plan) return;
+    const p = exportPlan();
+    if (!p) return;
     const { exportPdf } = await import('../../exports/pdf');
-    download(exportFileName(date, 'pdf'), exportPdf(plan, { date, hideAPourvoir }));
+    download(exportFileName(date, 'pdf'), exportPdf(p, { date, hideAPourvoir: true }));
   };
   const doPrint = () => {
     setPrintDlg(false);
@@ -384,30 +279,26 @@ export function DayPage({ date }: { date: string }) {
       </div>
     );
 
-  const visibleIssues = issues.filter((i) => !i.inReference || i.severity !== 'info');
-  const errors = issues.filter((i) => i.severity === 'error' && !i.accepted && !i.inReference).length;
-  const warnings = issues.filter((i) => i.severity === 'warning' && !i.accepted && !i.inReference).length;
   const title = longDate(date);
+  const absents = constraints.events.filter((e) => e.type !== 'identity');
 
   return (
-    <div className={hideAPourvoir ? 'print-hide-apourvoir' : ''}>
+    <div className="print-hide-apourvoir">
       <div className="row noprint" style={{ marginBottom: 8 }}>
         <h1 className="grow" style={{ margin: 0 }}>
           {title}
         </h1>
         {saved ? <span className={`badge ${saved.status === 'valide' ? 'ok' : 'warn'}`}>{saved.status === 'valide' ? 'Validé' : 'Brouillon'}</span> : <span className="badge">Non enregistré</span>}
         {dirty && <span className="badge warn">Modifications non enregistrées</span>}
-        {meta.profile && meta.profile !== 'REF' && <span className="badge">Proposition {meta.profile}{meta.mode === 'extreme' ? ' · extrême' : ''}</span>}
+        {uncovered.size > 0 && (
+          <span className="badge err" data-testid="uncovered-count">
+            {uncovered.size} créneau(x) non assuré(s)
+          </span>
+        )}
       </div>
       <div className="toolbar noprint">
         <button className="primary" onClick={() => setShowConstraints(true)} data-testid="open-constraints">
           Contraintes du jour
-        </button>
-        <button onClick={() => startGenerate(constraints)} disabled={!!progress} title="Relancer avec les mêmes contraintes">
-          Régénérer
-        </button>
-        <button onClick={() => setShowCompare(true)} disabled={!result} data-testid="reopen-compare">
-          Comparer
         </button>
         <span className="sep" />
         <button onClick={() => setHist((h) => (h ? E.undo(h) : h))} disabled={!hist?.past.length} title="Ctrl+Z">
@@ -416,11 +307,13 @@ export function DayPage({ date }: { date: string }) {
         <button onClick={() => setHist((h) => (h ? E.redo(h) : h))} disabled={!hist?.future.length} title="Ctrl+Y">
           Rétablir
         </button>
-        <button onClick={() => apply(E.validateAll, 'Tout valider')} disabled={pendingCount === 0} data-testid="validate-all">
-          Tout valider{pendingCount ? ` (${pendingCount})` : ''}
-        </button>
+        {pendingCount > 0 && (
+          <button onClick={() => apply(E.validateAll, 'Tout valider')} data-testid="validate-all">
+            Tout valider ({pendingCount})
+          </button>
+        )}
         <span className="sep" />
-        <button className="primary" onClick={askSave} data-testid="save">
+        <button className="primary" onClick={() => setSaveDlg({ label: '' })} data-testid="save">
           Sauvegarder
         </button>
         <span className="sep" />
@@ -431,14 +324,16 @@ export function DayPage({ date }: { date: string }) {
           PDF
         </button>
         <button onClick={() => setPrintDlg(true)}>Imprimer</button>
-        <label className="row" style={{ gap: 4, fontSize: 12.5 }}>
-          <input type="checkbox" checked={hideAPourvoir} onChange={(e) => setHideAPourvoir(e.target.checked)} /> Masquer « À pourvoir »
-        </label>
         <span className="spacer" />
         <button className="ghost" onClick={() => (dirty && !confirm('Quitter sans enregistrer ?') ? null : go(''))}>
           ← Accueil
         </button>
       </div>
+      {absents.length > 0 && (
+        <div className="issue info noprint" data-testid="constraints-summary">
+          {absents.map((e) => describeEvent(e, people)).join(' · ')}
+        </div>
+      )}
       {swapFrom && <div className="issue info noprint">Échange : cliquer la case cible (Échap pour annuler).</div>}
       <div className="layout-day">
         <div>
@@ -446,8 +341,9 @@ export function DayPage({ date }: { date: string }) {
             plan={plan}
             title={title}
             selectedId={selected}
-            flagged={flagged}
-            hideAPourvoir={hideAPourvoir}
+            uncovered={uncovered}
+            absentCols={absentCols}
+            hideAPourvoir
             onCellClick={onCellClick}
             onCellDoubleClick={(c) => {
               setSelected(c.id);
@@ -459,9 +355,14 @@ export function DayPage({ date }: { date: string }) {
               setEmptySel({ col, row });
             }}
             onValidate={(id) => apply((p) => E.validateCell(p, id), 'Validé (OK)')}
+            onSwapRange={onSwapRange}
+            onRenameColumn={(col, h) => {
+              const replacement = absentCols.get(col) === 'absent(e)';
+              apply((p) => E.renameColumn(p, col, h, { replacement }), `Colonne renommée : ${h}${replacement ? ' (remplaçant)' : ''}`);
+              if (replacement) app.notify(`« ${h} » remplace la personne absente : ses créneaux sont désormais assurés.`);
+            }}
           />
           <Legend />
-          {hideAPourvoir && deficits.some((d) => d.mandatory) && <div className="issue warning noprint">Attention : la colonne « À pourvoir » est masquée alors que des missions obligatoires restent non couvertes.</div>}
         </div>
         <div className="col side noprint">
           <div className="panel">
@@ -478,124 +379,12 @@ export function DayPage({ date }: { date: string }) {
               }}
             />
           </div>
-          <div className="panel">
-            <div className="tabs">
-              {(['alertes', 'changements', 'journal'] as const).map((t) => (
-                <a key={t} href={undefined} className={sideTab === t ? 'active' : ''} onClick={() => setSideTab(t)} style={{ cursor: 'pointer' }}>
-                  {t === 'alertes' ? `Alertes (${errors}/${warnings})` : t === 'changements' ? `Changements (${changes.length})` : 'Journal'}
-                </a>
-              ))}
-            </div>
-            {sideTab === 'alertes' && (
-              <div className="issues" data-testid="issues">
-                {visibleIssues.length === 0 && <div className="issue info">Aucune anomalie détectée.</div>}
-                {visibleIssues.map((i) => (
-                  <div key={issueKey(i) + i.message} className={`issue ${i.accepted || i.inReference ? 'info' : i.severity}`}>
-                    <strong>{i.ruleId}</strong> {i.end > i.start ? fmtRange(i.start, i.end) : ''} — {i.message}
-                    {i.inReference && <em className="muted"> (écart présent dans le modèle, conservé)</em>}
-                    {i.accepted && <em className="muted"> (exception validée)</em>}
-                    {i.ruleId === 'REPAS_COURT' && !i.accepted && (
-                      <button className="small" style={{ marginLeft: 6 }} onClick={() => setAcceptedKeys((k) => [...k, issueKey(i)])}>
-                        Arbitrer : accepter
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {constraints.events.length > 0 && (
-                  <div className="issue info">
-                    <strong>Contraintes :</strong>
-                    <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
-                      {constraints.events.map((e: DayEvent) => (
-                        <li key={e.id}>{describeEvent(e, people)}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-            {sideTab === 'changements' && (
-              <div className="issues">
-                {changes.length === 0 && <div className="muted">Aucun changement par rapport au planning habituel.</div>}
-                {changes.map((c, k) => (
-                  <div key={k} className="issue info">
-                    <strong>{people.find((p) => p.id === c.person)?.name ?? c.person}</strong> {fmtRange(c.start, c.end)} : {c.before || '—'} → {c.after || '—'}
-                    <div className="muted">{c.reason}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-            {sideTab === 'journal' && (
-              <div className="issues">
-                {!hist?.journal.length && <div className="muted">Aucune action.</div>}
-                {hist?.journal
-                  .slice()
-                  .reverse()
-                  .map((j, k) => (
-                    <div key={k} className="issue">
-                      <span className="kbd">{new Date(j.at).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris' })}</span> {j.action}
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
         </div>
       </div>
 
       {showConstraints && (
-        <ConstraintsDialog
-          date={date}
-          weekday={weekday}
-          plan={reference}
-          people={people}
-          initial={constraints}
-          canRegenerate={!!saved || meta.profile !== 'REF'}
-          onClose={() => setShowConstraints(false)}
-          onUseReference={useReference}
-          onGenerate={(v) => startGenerate(v)}
-        />
+        <ConstraintsDialog date={date} weekday={weekday} plan={reference} people={people} initial={constraints} onClose={() => setShowConstraints(false)} onApply={applyConstraints} />
       )}
-
-      {progress && (
-        <div className="progress" data-testid="progress">
-          <div className="box">
-            <div className="spinner" />
-            <div>{progress.stage}</div>
-            {progress.levels ? (
-              <div className="muted">
-                Objectif {progress.level}/{progress.levels}
-              </div>
-            ) : null}
-            <Elapsed since={progress.started} limit={app.rules.solverTimeoutTotal} />
-            <button style={{ marginTop: 10 }} onClick={() => handle.current?.cancel()}>
-              Annuler
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showCompare && result && result.blocked && (
-        <Dialog title="Conflits à résoudre avant le calcul" onClose={() => setShowCompare(false)} testId="conflicts">
-          <div className="col">
-            {result.conflicts.map((c, k) => (
-              <div key={k} className={`issue ${c.severity}`}>
-                {c.message}
-                {c.action === 'unlock' && c.cellId && (
-                  <button className="small" style={{ marginLeft: 6 }} onClick={() => resolveConflict(c.cellId!)}>
-                    Déverrouiller
-                  </button>
-                )}
-              </div>
-            ))}
-            <div className="row">
-              <button className="primary" onClick={() => startGenerate(constraints)}>
-                Relancer
-              </button>
-              <button onClick={() => { setShowCompare(false); setShowConstraints(true); }}>Modifier les contraintes</button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-      {showCompare && result && !result.blocked && <Comparator result={result} people={people} onClose={() => setShowCompare(false)} onChoose={onChoose} />}
 
       {saveDlg && (
         <Dialog
@@ -605,7 +394,7 @@ export function DayPage({ date }: { date: string }) {
           footer={
             <>
               <button onClick={() => setSaveDlg(null)}>Annuler</button>
-              <button className="primary" disabled={saveDlg.blocking.length > 0 && saveDlg.motif.trim().length < 3} onClick={doSave} data-testid="confirm-save">
+              <button className="primary" onClick={doSave} data-testid="confirm-save">
                 Enregistrer
               </button>
             </>
@@ -615,28 +404,11 @@ export function DayPage({ date }: { date: string }) {
             <div>
               Statut : {pendingCount === 0 ? <span className="badge ok">Validé</span> : <span className="badge warn">Brouillon — {pendingCount} case(s) non validée(s)</span>}
             </div>
+            {uncovered.size > 0 && <div className="issue warning">{uncovered.size} créneau(x) restent non assurés (personne absente).</div>}
             <label className="col">
               Libellé (facultatif)
-              <input value={saveDlg.label} onChange={(e) => setSaveDlg({ ...saveDlg, label: e.target.value })} placeholder="ex. après retard de 10 h" />
+              <input value={saveDlg.label} onChange={(e) => setSaveDlg({ label: e.target.value })} placeholder="ex. après retard de 10 h" />
             </label>
-            {saveDlg.blocking.length > 0 && (
-              <>
-                <div className="issue error">
-                  {saveDlg.blocking.length} anomalie(s) bloquante(s). L’enregistrement exige une exception explicite avec un motif (sans données personnelles ni motif d’absence).
-                </div>
-                <div className="issues">
-                  {saveDlg.blocking.map((i, k) => (
-                    <div key={k} className="issue error">
-                      {i.ruleId} — {i.message}
-                    </div>
-                  ))}
-                </div>
-                <label className="col">
-                  Motif de l’exception
-                  <input value={saveDlg.motif} onChange={(e) => setSaveDlg({ ...saveDlg, motif: e.target.value })} data-testid="exception-motif" />
-                </label>
-              </>
-            )}
           </div>
         </Dialog>
       )}
@@ -654,26 +426,10 @@ export function DayPage({ date }: { date: string }) {
             </>
           }
         >
-          <label className="row">
-            <input type="checkbox" checked={hideAPourvoir} onChange={(e) => setHideAPourvoir(e.target.checked)} /> Masquer la colonne « À pourvoir »
-          </label>
-          {hideAPourvoir && deficits.some((d) => d.mandatory) && <div className="issue warning">Des missions obligatoires sont non couvertes : elles n’apparaîtront pas sur l’impression.</div>}
+          {uncovered.size > 0 && <div className="issue warning">{uncovered.size} créneau(x) restent non assurés : ils apparaîtront en rose sur l’impression.</div>}
           <p className="muted">Format A4, fond blanc ; choisir « Paysage » dans la fenêtre d’impression si le planning compte beaucoup de colonnes.</p>
         </Dialog>
       )}
-    </div>
-  );
-}
-
-function Elapsed({ since, limit }: { since: number; limit: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, []);
-  return (
-    <div className="muted">
-      {Math.round((now - since) / 1000)} s / {limit} s max
     </div>
   );
 }

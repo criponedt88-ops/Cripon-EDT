@@ -133,6 +133,56 @@ export function swapCells(plan: Plan, aId: string, bId: string): Plan {
   return finalize(p);
 }
 
+/**
+ * Glisser-déposer : intervertit le contenu de deux colonnes sur la plage [start, end[.
+ * Les cases qui débordent de la plage sont coupées ; les horaires sont conservés.
+ * Refusé si l'une des deux personnes est hors service sur la plage.
+ */
+export function swapRange(plan: Plan, colA: string, colB: string, start: Minute, end: Minute): Plan {
+  if (colA === colB) return plan;
+  if (end <= start) throw new EditError('Plage horaire vide.');
+  const p = clonePlan(plan);
+  const header = (col: string) => p.columns.find((c) => c.id === col)?.header || 'CPE';
+  const inRange = (col: string) => p.cells.filter((c) => c.col === col && c.start < end && start < c.end);
+  for (const col of [colA, colB]) {
+    const dark = inRange(col).find((c) => c.dark);
+    if (dark) throw new EditError(`${header(col)} est hors service ${fmtRange(Math.max(dark.start, start), Math.min(dark.end, end))} : déplacement impossible sur cette plage.`);
+  }
+  const moved: GridCell[] = [];
+  for (const [from, to] of [[colA, colB], [colB, colA]] as const) {
+    for (const c of inRange(from)) {
+      // parties hors plage : restent en place
+      if (c.start < start) p.cells.push({ ...structuredClone(c), id: uid('cell'), end: start });
+      if (c.end > end) p.cells.push({ ...structuredClone(c), id: uid('cell'), start: end });
+      p.cells = p.cells.filter((x) => x.id !== c.id);
+      moved.push({ ...structuredClone(c), id: uid('cell'), col: to, start: Math.max(c.start, start), end: Math.min(c.end, end), origin: 'manual', pending: false, locked: false });
+    }
+  }
+  if (!moved.length) return plan;
+  p.cells.push(...moved);
+  return finalize(p);
+}
+
+/**
+ * Renomme l'en-tête d'une colonne (pour cette journée uniquement).
+ * `replacement` : la colonne d'un absent devient celle d'un remplaçant (créneaux assurés).
+ */
+export function renameColumn(plan: Plan, colId: string, header: string, opts: { replacement?: boolean } = {}): Plan {
+  const p = clonePlan(plan);
+  const col = p.columns.find((c) => c.id === colId);
+  if (!col) throw new EditError('Colonne introuvable.');
+  const h = header.trim();
+  if (!h) throw new EditError('Le nom de la colonne ne peut pas être vide.');
+  if (col.header === h) return plan;
+  col.header = h;
+  if (opts.replacement && col.personId) {
+    col.replaces = col.personId;
+    col.personId = null;
+    delete col.candidates;
+  }
+  return p;
+}
+
 export function pasteInto(plan: Plan, cellId: string, paras: Para[]): Plan {
   const p = clonePlan(plan);
   const c = p.cells.find((x) => x.id === cellId);

@@ -151,12 +151,13 @@ export function CellEditor(props: {
         </button>
       </div>
       <div className="row">
-        <span>Déplacer vers</span>
+        <span>Intervertir avec</span>
         <select
           disabled={locked}
           value=""
           onChange={(e) => e.target.value && props.onAction({ kind: 'move', toCol: e.target.value })}
-          aria-label="Déplacer vers"
+          aria-label="Intervertir avec"
+          title="Intervertit les créneaux des deux personnes sur les mêmes horaires"
         >
           <option value="">—</option>
           {plan.columns

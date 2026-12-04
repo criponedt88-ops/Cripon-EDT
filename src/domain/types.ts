@@ -47,6 +47,8 @@ export interface GridColumn {
   personId: string | null;
   /** Colonne commune (mercredi) : identités possibles */
   candidates?: string[];
+  /** Colonne renommée pour un remplaçant : personne absente remplacée */
+  replaces?: string;
 }
 
 export type CellOrigin = 'reference' | 'solver' | 'manual' | 'filler' | 'past';

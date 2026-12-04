@@ -1,4 +1,5 @@
 /** Historique : journées enregistrées, versions, consultation, restauration (nouvelle version). */
+import { describeEvent } from '../components/ConstraintsDialog';
 import { useEffect, useState } from 'react';
 import { longDate } from '../../domain/time';
 import type { DayVersion } from '../../domain/types';
@@ -104,7 +105,7 @@ export function HistoryPage() {
                       </td>
                       <td>{v.status === 'valide' ? 'Validé' : 'Brouillon'}</td>
                       <td>
-                        {v.profile === 'REF' ? 'Planning habituel' : v.profile ? `Proposition ${v.profile}` : 'Manuel'}
+                        {v.profile === 'REF' ? 'Planning habituel' : v.profile === 'MANUAL' || !v.profile ? 'Édition manuelle' : `Proposition ${v.profile}`}
                         {v.exceptions.length > 0 && <span className="badge warn">{v.exceptions.length} exception(s)</span>}
                       </td>
                       <td className="row">
@@ -132,6 +133,11 @@ export function HistoryPage() {
                 </button>
               </div>
               {view.constraintsText && <div className="issue info">Contraintes saisies : {view.constraintsText}</div>}
+              {view.events.filter((e) => e.type !== 'identity').length > 0 && (
+                <div className="issue info" data-testid="history-constraints">
+                  Contraintes : {view.events.filter((e) => e.type !== 'identity').map((e) => describeEvent(e, view.people)).join(' · ')}
+                </div>
+              )}
               {view.exceptions.map((x, k) => (
                 <div key={k} className="issue warning">
                   Exception {x.ruleId} : {x.message} — motif : {x.motif}

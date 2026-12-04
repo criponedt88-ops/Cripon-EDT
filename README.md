@@ -2,9 +2,9 @@
 
 Application web de réorganisation quotidienne des emplois du temps de la vie scolaire (AED et CPE).
 À partir des cinq plannings hebdomadaires habituels (lundi → vendredi, importés depuis Word), la CPE
-saisit les imprévus du jour en français (« Camille absente, Bastien part à 14h20… ») ; l'application
-calcule **deux propositions** de planning, les compare, explique chaque changement, puis permet
-l'édition manuelle, la validation, la sauvegarde versionnée et l'export Word / PDF / impression.
+indique les absences du jour ; l'application met en évidence les créneaux non assurés, que la CPE
+redistribue **à la main par glisser-déposer** (aucun changement automatique), puis enregistre une
+version et l'exporte en Word / PDF / impression.
 
 > **Confidentialité.** Le dépôt ne contient que des **données fictives**. Ne déposez jamais sur GitHub
 > les plannings Word réels, le cahier des charges, une sauvegarde JSON ou tout document nominatif.
@@ -33,12 +33,9 @@ l'édition manuelle, la validation, la sauvegarde versionnée et l'export Word /
 | --- | --- |
 | Connexion | Firebase Authentication par **e-mail et mot de passe** (pas de connexion Google ; lien « Mot de passe oublié ? »). **Seul l'UID autorisé** entre ; tout autre compte est déconnecté immédiatement et refusé par les règles Firestore. Session limitée à l'onglet (aucune persistance locale sur un PC partagé). |
 | Modèles | Import des cinq `.docx` : fusions verticales, surlignages Word, cases sombres (indisponibilité), colonne CPE sans en-tête, colonne commune du mercredi « A/ B », notes « Principale adjointe » séparées des missions, horaires déduits. Éditeur de modèle et création sans Word. Versions restaurables. |
-| Contraintes du jour | Tableau du personnel (absent, arrivée, départ, repas déplaçable), CPE absente, remplaçants, personnes ajoutées, indisponibilités, missions imposées, régénération à partir d'une heure, et **texte libre en français** interprété localement (aucun service externe). Tout nom inconnu ou ambigu bloque la génération jusqu'à confirmation. |
-| Calcul | Programme linéaire en nombres entiers (HiGHS en WebAssembly) dans un **Web Worker** : l'interface reste fluide, le calcul est annulable et borné en temps. Optimisation lexicographique, deux profils : **A — préserver la CPE**, **B — préserver les EDT**. Mode extrême proposé seulement s'il réduit les postes manquants, avec concessions à confirmer. |
-| Vérification | Validateur indépendant du solveur (chevauchements, disponibilités, CPE, bureau du matin, permanences, liens entre missions, repas, verrous…). Une proposition invalide n'est **jamais** affichée. |
-| Comparaison | Postes non couverts, minutes AED modifiées, minutes CPE ajoutées, permanences par personne, aperçu, explications minute par minute. Suppressions de missions secondaires soumises à confirmation. |
-| Édition | Texte, horaires, scinder, fusionner (même personne, cases contiguës), déplacer, échanger, copier / coller, vider, ajouter ; cases modifiées en attente (bouton **OK**) puis verrouillées ; annuler / rétablir (Ctrl+Z / Ctrl+Y) ; journal ; alertes recalculées en continu. |
-| Sauvegarde | Chaque enregistrement crée une version immuable (brouillon ou validé). Anomalie bloquante = exception explicite avec motif. Historique, consultation, restauration (nouvelle version). |
+| Contraintes du jour | Tableau du personnel : absent(e), arrivée, départ ; CPE absente ; identité de la colonne commune du mercredi. **Appliquer les contraintes** met en évidence les créneaux non assurés. |
+| Édition | **Éditeur manuel par glisser-déposer**, sans changement automatique : faire glisser une case vers une autre personne intervertit les créneaux des deux personnes sur les mêmes horaires ; **molette maintenue** pour sélectionner une partie d'un créneau ; **double-clic sur un en-tête** pour renommer une colonne (remplaçant). Aussi : texte, horaires, scinder, fusionner, copier / coller, vider, ajouter ; annuler / rétablir (Ctrl+Z / Ctrl+Y). |
+| Sauvegarde | Chaque enregistrement crée une version immuable (brouillon ou validé). Historique, consultation, restauration (nouvelle version). |
 | Exports | Word (fusions, surlignages, cases sombres, paysage au-delà de 6 colonnes), PDF, impression A4 fond blanc ; nom « EDT - Jeudi 3 décembre 2026 ». Colonne « À pourvoir » masquable (avec avertissement). |
 | Paramètres | Années scolaires, personnes (horaires par jour, alias, postes interdits), modèles, règles et arbitrages, sauvegarde JSON, diagnostic du solveur. |
 
@@ -91,35 +88,23 @@ deux valeurs sont identiques.
 ## Utilisation quotidienne
 
 1. **Accueil** : choisir le jour (le jour courant est mis en évidence, fuseau Europe/Paris) ou une autre date.
-2. La fenêtre **Contraintes du jour** s'ouvre : cocher les absents, corriger arrivées / départs, et/ou écrire les imprévus en français. Chaque phrase devient une carte vérifiable ; les noms inconnus ou proches (« Morgan » / « Morgane ») sont à confirmer.
-   - Sans imprévu : **Utiliser le planning habituel** (restitution exacte du modèle).
-3. **Générer les propositions** : le calcul tourne en arrière-plan (barre de progression, bouton Annuler, délai maximal réglable).
-4. **Comparer** A et B (et le candidat « mode extrême » s'il existe), lire les changements, **Choisir**. Les suppressions de missions secondaires et les concessions doivent être confirmées.
-5. Retoucher si besoin : cliquer une case (panneau d'édition à droite), double-cliquer pour éditer le texte, cliquer une case vide pour ajouter une mission. Les cases modifiées portent un bouton **OK** ; **Tout valider** les accepte et les verrouille.
-6. **Sauvegarder** : version **Validée** si toutes les cases sont validées, sinon **Brouillon**.
-7. **Word**, **PDF** ou **Imprimer**.
-8. En cours de journée : *Contraintes du jour* → « Régénérer à partir de 10h00 » : le passé est figé, seules les heures suivantes sont recalculées.
-
-Exemples de phrases comprises :
-
-```text
-Camille absente.
-Bastien arrive à 8h17. Valérie part à 14h20.
-Morgane a 20 min de retard.
-Morgan est remplacé par Léa de 8h à 16h.
-Ajouter Sacha de 13h à 17h.
-La CPE est absente.
-Bastien ne fait pas de permanence.
-Camille au bureau le matin.
-Le repas de Valérie peut être déplacé.
-Régénérer à partir de 10h.
-```
+2. La fenêtre **Contraintes du jour** s'ouvre : cocher les absents, corriger arrivées et départs, cocher « CPE absente » si besoin, puis **Appliquer les contraintes**. Le planning habituel s'affiche ; les créneaux des personnes absentes sont **mis en évidence en rouge** (le compteur en haut indique combien restent non assurés). Sans absence, le planning habituel est conservé tel quel.
+3. **Glisser-déposer** : maintenir le clic gauche sur un créneau mis en évidence et le lâcher dans la colonne d'une autre personne. Les éléments des deux personnes **s'intervertissent sur les mêmes horaires** : par exemple, glisser le bureau 7h40-11h00 de l'absent sur Camille donne le bureau à Camille, et les missions de Camille de 7h40 à 11h00 passent dans la colonne de l'absent (toujours en rouge), à redistribuer à leur tour. Un échange est refusé si la personne cible est hors service sur cette plage.
+4. **Diviser un poste** : maintenir la **molette** enfoncée sur le début de la partie voulue (par exemple 7h40-7h55 dans le bureau 7h40-11h00), descendre jusqu'à la fin (par exemple 9h00-9h55), relâcher : la plage 7h40-9h55 est sélectionnée (pointillés). Maintenir ensuite le clic gauche dans la sélection et la glisser vers une autre personne. Échap annule la sélection.
+5. **Renommer une colonne** : double-cliquer sur l'en-tête, saisir le nom, Entrée. Renommer la colonne d'une personne absente toute la journée en fait celle d'un **remplaçant** : ses créneaux ne sont plus considérés comme non assurés.
+6. Autres retouches : cliquer une case (panneau d'édition à droite), double-cliquer pour éditer le texte, cliquer une case vide pour ajouter une mission. Annuler / Rétablir (Ctrl+Z / Ctrl+Y).
+7. **Sauvegarder**, puis **Word**, **PDF** ou **Imprimer** (la mention d'absence figure dans l'en-tête de colonne).
 
 Ne jamais saisir de **motif d'absence** : il n'est ni demandé ni enregistré.
 
 ---
 
 ## Règles et arbitrages appliqués
+
+> L'écran du jour est un **éditeur manuel** : les règles ci-dessous ne modifient plus le planning
+> automatiquement. Elles servent de référence et restent appliquées par le moteur de calcul conservé
+> dans le code (tests, diagnostic). Seuls le renommage « Tours des cours » et la suppression de
+> « portillon puis bus » à 16h s'appliquent automatiquement, à l'import des modèles.
 
 Réglables dans **Paramètres → Règles et arbitrages** (valeurs par défaut) :
 
