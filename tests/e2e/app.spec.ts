@@ -336,10 +336,13 @@ test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absen
   await expect(pv).toHaveCount(0);
   await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
 
-  // réinitialiser : retour au planning de base, contraintes conservées
+  // réinitialiser : retour au planning de base, absences effacées
   await page.getByTestId('reset').click();
   await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toHaveCount(0);
-  await expect(page.getByTestId('uncovered-count')).toHaveText('14 créneau(x) non assuré(s)');
+  await expect(page.getByTestId('uncovered-count')).toHaveCount(0);
+  await expect(page.getByTestId('constraints-summary')).toHaveCount(0);
+  await expect(tt.locator('td.moved')).toHaveCount(0);
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(0);
 
   // sauvegarde : écrase la précédente (un seul planning par jour)
   for (const label of ['premier', 'second']) {

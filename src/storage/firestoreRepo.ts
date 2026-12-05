@@ -24,6 +24,11 @@ function friendly(e: unknown): Error {
   return e instanceof Error ? e : new Error(String(e));
 }
 
+const isDenied = (e: unknown) => ((e as { code?: string }).code ?? '').includes('permission-denied');
+/** Message affiché quand les règles publiées dans la console sont antérieures à firestore.rules. */
+export const RULES_HINT =
+  'Les règles Firestore publiées ne sont pas à jour : dans la console Firebase, ouvrir Firestore Database → Règles, remplacer tout le contenu par celui du fichier firestore.rules du dépôt, puis cliquer sur Publier.';
+
 async function guard<T>(f: () => Promise<T>): Promise<T> {
   try {
     return await f();
@@ -134,13 +139,27 @@ export class FirestoreRepo implements Repository {
       const size = new Blob([JSON.stringify(v)]).size;
       if (size > 900_000) throw new Error(`Planning trop volumineux (${Math.round(size / 1024)} Kio).`);
       const summary: DaySummary = { date: v.date, weekday: v.weekday, currentVersionId: CURRENT, status: v.status, updatedAt: v.createdAt, label: v.label };
+      const dayRef = doc(this.db, 'years', yearId, 'days', version.date);
       const old = await getDocs(collection(this.db, 'years', yearId, 'days', version.date, 'versions'));
       const b = writeBatch(this.db);
       for (const d of old.docs) if (d.id !== CURRENT) b.delete(d.ref);
       b.set(ref, v);
-      b.set(doc(this.db, 'years', yearId, 'days', version.date), summary);
-      await b.commit();
-      return v;
+      b.set(dayRef, summary);
+      try {
+        await b.commit();
+        return v;
+      } catch (e) {
+        if (!isDenied(e)) throw e;
+      }
+      // Règles publiées anciennes (enregistrements en création seule) : nouvel enregistrement,
+      // la journée pointe vers le plus récent ; les anciens seront effacés dès que les règles seront à jour.
+      const fresh = doc(collection(this.db, 'years', yearId, 'days', version.date, 'versions'));
+      const v2 = { ...v, id: fresh.id } as DayVersion;
+      const b2 = writeBatch(this.db);
+      b2.set(fresh, v2);
+      b2.set(dayRef, { ...summary, currentVersionId: fresh.id });
+      await b2.commit();
+      return v2;
     });
   }
   deleteDay(yearId: string, date: string) {
@@ -149,7 +168,12 @@ export class FirestoreRepo implements Repository {
       const b = writeBatch(this.db);
       for (const d of old.docs) b.delete(d.ref);
       b.delete(doc(this.db, 'years', yearId, 'days', date));
-      await b.commit();
+      try {
+        await b.commit();
+      } catch (e) {
+        if (isDenied(e)) throw new Error(`Suppression refusée par Firestore. ${RULES_HINT}`, { cause: e });
+        throw e;
+      }
     });
   }
 }

@@ -206,14 +206,22 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   const deleteRef = useRef(deleteSelection);
   deleteRef.current = deleteSelection;
 
-  /** Réinitialiser : retour au planning de base (contraintes du jour conservées, annulable). */
+  /** Réinitialiser : retour au planning de base, absences effacées ; la sauvegarde suivante remplace l'enregistrement. */
   const resetPlan = () => {
     if (!reference) return;
-    if (!confirm('Réinitialiser le planning à partir du planning de base ? Toutes les modifications de la journée sont retirées (les contraintes du jour sont conservées). Ctrl+Z pour annuler.')) return;
+    const msg = saved
+      ? 'Réinitialiser ? Le planning revient au planning de base et les absences saisies sont effacées. Cliquer ensuite sur « Sauvegarder » pour remplacer le planning enregistré de cette journée.'
+      : 'Réinitialiser ? Le planning revient au planning de base et les absences saisies sont effacées.';
+    if (!confirm(msg)) return;
     setSelected(null);
     setEmptySel(null);
     setRanges([]);
-    apply(() => clone(reference), 'Réinitialisation');
+    setHidden(new Set());
+    setSwapFrom(null);
+    setConstraints({ text: '', events: [] });
+    setHist(E.historyInit(clone(reference)));
+    setDirty(true);
+    app.notify(saved ? 'Planning réinitialisé. « Sauvegarder » remplacera le planning enregistré.' : 'Planning réinitialisé.');
   };
 
   const toggleAPourvoir = () => {

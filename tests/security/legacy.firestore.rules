@@ -1,0 +1,98 @@
+rules_version = '2';
+
+// CRIPON EDT — accès strictement réservé à l'UID autorisé.
+// Toute autre personne (autre compte Google, anonyme) est refusée.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function owner() {
+      return request.auth != null && request.auth.uid == 'o9VGJgBZ8UYoLuGt3Ir7c6QHQvs1';
+    }
+    function isMap() {
+      return request.resource.data is map;
+    }
+    function validYear(y) {
+      return y.matches('^[0-9]{4}-[0-9]{4}$');
+    }
+    function validDate(d) {
+      return d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    function validWeekday(w) {
+      return w in ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi'];
+    }
+
+    match /settings/{doc} {
+      allow read: if owner();
+      allow write: if owner() && doc == 'main' && isMap()
+        && request.resource.data.activeYearId is string && validYear(request.resource.data.activeYearId);
+    }
+
+    match /years/{yearId} {
+      allow read: if owner();
+      allow create, update: if owner() && validYear(yearId) && isMap()
+        && request.resource.data.id == yearId && request.resource.data.label is string
+        && request.resource.data.archived is bool;
+      allow delete: if false;
+
+      match /people/{personId} {
+        allow read: if owner();
+        allow create, update: if owner() && isMap()
+          && request.resource.data.id == personId
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80
+          && request.resource.data.kind in ['aed', 'cpe']
+          && request.resource.data.active is bool
+          && request.resource.data.hours is map;
+        allow delete: if owner();
+      }
+
+      match /rules/{docId} {
+        allow read: if owner();
+        allow write: if owner() && docId == 'arbitrages' && isMap()
+          && request.resource.data.permMaxNormal is int && request.resource.data.permMaxNormal >= 1
+          && request.resource.data.permMaxExtreme is int && request.resource.data.permMaxExtreme >= request.resource.data.permMaxNormal;
+      }
+
+      match /templates/{weekday} {
+        allow read: if owner();
+        allow write: if owner() && validWeekday(weekday) && isMap()
+          && request.resource.data.currentVersionId is string;
+        allow delete: if false;
+
+        // Versions de modèles : historique immuable
+        match /versions/{versionId} {
+          allow read: if owner();
+          allow create: if owner() && isMap() && request.resource.data.template is map
+            && request.resource.data.template.weekday == weekday
+            && request.resource.data.createdAt is string;
+          allow update, delete: if false;
+        }
+      }
+
+      match /days/{date} {
+        allow read: if owner();
+        allow write: if owner() && validDate(date) && isMap()
+          && request.resource.data.date == date
+          && request.resource.data.currentVersionId is string
+          && request.resource.data.status in ['brouillon', 'valide'];
+        allow delete: if false;
+
+        // Versions de journée : historique immuable (une restauration crée une nouvelle version)
+        match /versions/{versionId} {
+          allow read: if owner();
+          allow create: if owner() && isMap()
+            && request.resource.data.date == date
+            && request.resource.data.yearId == yearId
+            && request.resource.data.plan is map
+            && request.resource.data.status in ['brouillon', 'valide']
+            && request.resource.data.createdAt is string;
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    // Tout le reste est fermé.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
