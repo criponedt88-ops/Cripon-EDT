@@ -113,8 +113,11 @@ table.tt td.cell.uncovered .run-hl { color: #111; }
 table.tt td.cell.moved { box-shadow: inset 3px 0 0 var(--accent); }
 table.tt.dnd td.cell.draggable { cursor: grab; }
 .tt-wrap.dragging, .tt-wrap.dragging * { cursor: grabbing !important; user-select: none; }
-table.tt thead th.col-absent { color: #ffb3b3; }
+table.tt thead th.col-absent { color: #ffb3b3; padding-left: 20px; padding-right: 20px; }
 table.tt thead th .replace-btn { display: block; margin: 2px auto 0; padding: 0 6px; font-size: 10.5px; line-height: 16px; border-color: #ffb3b3; color: #ffb3b3; background: transparent; }
+table.tt thead th .hide-col-btn { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 13px; font-weight: 700; line-height: 1; display: inline-flex; align-items: center; justify-content: center; border-color: #ffb3b3; color: #ffb3b3; background: transparent; }
+.hidden-cols { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; }
+.hidden-cols .show-col-btn { width: 28px; height: 28px; padding: 0; border-radius: 50%; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border-color: #ffb3b3; color: #ffb3b3; }
 table.tt thead th .absent-tag { font-size: 10.5px; font-weight: 500; color: #ffb3b3; }
 table.tt thead th input.th-edit { width: 100%; min-width: 0; font: inherit; text-align: center; padding: 1px 4px; }
 .range-sel, .drag-src, .drop-target { position: absolute; pointer-events: none; z-index: 5; border-radius: 3px; }
@@ -189,7 +192,7 @@ table.simple input, table.simple select { max-width: 100%; }
   table.tt th, table.tt td { border: 1px solid #000 !important; color: #000; background: #fff; position: static !important; }
   table.tt thead th, table.tt td.time { background: #eee !important; color: #000 !important; }
   table.tt td.cell.selected, table.tt td.time.time-sel { outline: none; font-weight: inherit; }
-  .replace-btn { display: none !important; }
+  .replace-btn, .hide-col-btn, .hidden-cols { display: none !important; }
   table.tt td.cell.dark { background: #262626 !important; }
   table.tt td.cell.pending { box-shadow: none; }
   table.tt td.cell.deficit, table.tt td.cell.uncovered { background: #fde8e8 !important; }

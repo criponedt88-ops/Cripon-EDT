@@ -38,7 +38,8 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   const [saveDlg, setSaveDlg] = useState<{ label: string } | null>(null);
   const [printDlg, setPrintDlg] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const [hideAbsents, setHideAbsents] = useState(false);
+  /** Colonnes d'absents masquées une à une (bouton « − ») */
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [toolboxOpen, setToolboxOpen] = useState(true);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -86,7 +87,11 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   const pendingCount = plan?.cells.filter((c) => c.pending).length ?? 0;
   /** Colonnes des personnes absentes toute la journée */
   const fullAbsent = useMemo(() => new Set([...absentCols].filter(([, l]) => l === 'absent(e)').map(([id]) => id)), [absentCols]);
-  const hiddenCols = hideAbsents || printing ? fullAbsent : undefined;
+  // seules les colonnes encore absentes restent masquées (un remplaçant fait réapparaître la colonne)
+  const hiddenAbsents = useMemo(() => new Set([...hidden].filter((id) => fullAbsent.has(id))), [hidden, fullAbsent]);
+  const allHidden = fullAbsent.size > 0 && hiddenAbsents.size === fullAbsent.size;
+  const hiddenCols = printing ? fullAbsent : hiddenAbsents.size ? hiddenAbsents : undefined;
+  const showColumn = (id: string) => setHidden((h) => new Set([...h].filter((x) => x !== id)));
   const hasAPourvoir = !!plan?.columns.some((c) => c.id === APOURVOIR_COL);
   const visibleCount = (plan?.columns.length ?? 0) - (hiddenCols?.size ?? 0);
   const sideWidth = !toolboxOpen ? 40 : visibleCount >= 9 ? 240 : visibleCount >= 7 ? 270 : 320;
@@ -375,8 +380,8 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
           À pourvoir
         </button>
         {fullAbsent.size > 0 && (
-          <button className={hideAbsents ? 'active' : undefined} onClick={() => setHideAbsents((x) => !x)} aria-pressed={hideAbsents} data-testid="hide-absents">
-            {hideAbsents ? 'Afficher les absents' : 'Masquer les absents'}
+          <button className={allHidden ? 'active' : undefined} onClick={() => setHidden(allHidden ? new Set() : new Set(fullAbsent))} aria-pressed={allHidden} data-testid="hide-absents">
+            {allHidden ? 'Afficher les absents' : 'Masquer les absents'}
           </button>
         )}
         <span className="sep" />
@@ -404,6 +409,21 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
       )}
       <div className={`layout-day ${visibleCount >= 7 ? 'compact' : ''} ${printing ? 'print-mode' : ''}`} style={{ '--side-w': `${sideWidth}px` } as React.CSSProperties}>
         <div ref={gridRef}>
+          {hiddenAbsents.size > 0 && (
+            <div className="hidden-cols noprint" data-testid="hidden-columns">
+              <span className="muted">Colonnes masquées :</span>
+              {plan.columns
+                .filter((c) => hiddenAbsents.has(c.id))
+                .map((c) => {
+                  const name = c.header || 'CPE';
+                  return (
+                    <button key={c.id} className="show-col-btn" onClick={() => showColumn(c.id)} title={`Afficher la colonne de ${name}`} aria-label={`Afficher la colonne de ${name}`} data-testid="show-column">
+                      {name.trim().charAt(0).toUpperCase()}
+                    </button>
+                  );
+                })}
+            </div>
+          )}
           <Timetable
             plan={plan}
             title={title}
@@ -411,6 +431,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
             uncovered={uncovered}
             absentCols={absentCols}
             hiddenCols={hiddenCols}
+            onHideColumn={(id) => setHidden((h) => new Set([...h, id]))}
             emptySel={emptySel ? { col: emptySel.col, rowId: emptySel.row.id } : null}
             onCellClick={onCellClick}
             onCellDoubleClick={(c) => {

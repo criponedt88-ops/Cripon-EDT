@@ -258,11 +258,23 @@ test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absen
   await page.keyboard.press('Control+z');
   await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
 
-  // masquer / afficher les absents
+  // bouton « − » dans l'en-tête de l'absent : la colonne est masquée, son initiale apparaît au-dessus du tableau
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
+  await page.getByTestId('hide-column').click();
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(0);
+  await expect(page.getByTestId('show-column')).toHaveText('M');
+  await expect(page.getByTestId('show-column')).toHaveAttribute('title', 'Afficher la colonne de MORGAN');
+  expect(await fits()).toBe(true);
+  await page.getByTestId('show-column').click();
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
+  await expect(page.getByTestId('hidden-columns')).toHaveCount(0);
+
+  // masquer / afficher tous les absents
   await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
   await page.getByTestId('hide-absents').click();
   await expect(tt.locator('thead th.col-absent')).toHaveCount(0);
   await expect(page.getByTestId('hide-absents')).toHaveText('Afficher les absents');
+  await expect(page.getByTestId('show-column')).toHaveCount(1);
   await page.getByTestId('hide-absents').click();
   await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
 

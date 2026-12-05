@@ -29,6 +29,8 @@ export interface TimetableProps {
   onRenameColumn?: (colId: string, header: string) => void;
   /** Colonnes masquées (ex. absents) */
   hiddenCols?: Set<string>;
+  /** Bouton « − » dans l'en-tête d'un absent : masquer sa colonne */
+  onHideColumn?: (colId: string) => void;
   /** Case vide sélectionnée (mise en évidence de son horaire) */
   emptySel?: { col: string; rowId: string } | null;
 }
@@ -391,6 +393,22 @@ export function Timetable(props: TimetableProps) {
                       }}
                     >
                       Remplacer
+                    </button>
+                  )}
+                  {abs === 'absent(e)' && props.onHideColumn && editing?.col !== c.id && (
+                    <button
+                      className="hide-col-btn noprint"
+                      data-testid="hide-column"
+                      aria-label={`Masquer la colonne de ${c.header || 'CPE'}`}
+                      title="Masquer cette colonne (personne absente)"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        props.onHideColumn?.(c.id);
+                      }}
+                    >
+                      −
                     </button>
                   )}
                 </th>
