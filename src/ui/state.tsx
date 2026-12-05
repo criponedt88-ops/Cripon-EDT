@@ -52,7 +52,7 @@ export function AppProvider(props: { repo: Repository; userLabel: string; demo: 
   const notify = useCallback((text: string, kind: Toast['kind'] = 'info') => {
     const id = ++toastSeq;
     setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 9000 : 4500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 15000 : 4500);
   }, []);
 
   const loadYear = useCallback(

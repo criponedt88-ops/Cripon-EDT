@@ -16,19 +16,19 @@ import type { Weekday } from '../domain/time';
 import { SCHEMA_VERSION, type DayTemplate, type DayVersion, type Person, type RuleSettings } from '../domain/types';
 import { clean, type AppSettings, type DaySummary, type Repository, type TemplateRecord, type YearInfo } from './repository';
 
+/** Message affiché quand les règles publiées dans la console sont antérieures à firestore.rules. */
+export const RULES_HINT =
+  'Les règles Firestore publiées ne sont pas à jour : dans la console Firebase, ouvrir Firestore Database → Règles, remplacer tout le contenu par celui du fichier firestore.rules du dépôt, puis cliquer sur Publier.';
+
 function friendly(e: unknown): Error {
   const code = (e as { code?: string }).code ?? '';
-  if (code.includes('permission-denied')) return new Error('Accès refusé par Firestore (compte non autorisé ou règles non publiées).');
+  if (code.includes('permission-denied')) return new Error('Accès refusé par Firestore : compte non autorisé, ou règles Firestore publiées pas à jour (console Firebase → Firestore Database → Règles : coller le contenu du fichier firestore.rules du dépôt, puis Publier).');
   if (code.includes('unavailable') || code.includes('deadline')) return new Error('Réseau indisponible : la sauvegarde n’a pas abouti. Réessayer.');
   if (code.includes('resource-exhausted')) return new Error('Quota Firestore atteint.');
   return e instanceof Error ? e : new Error(String(e));
 }
 
 const isDenied = (e: unknown) => ((e as { code?: string }).code ?? '').includes('permission-denied');
-/** Message affiché quand les règles publiées dans la console sont antérieures à firestore.rules. */
-export const RULES_HINT =
-  'Les règles Firestore publiées ne sont pas à jour : dans la console Firebase, ouvrir Firestore Database → Règles, remplacer tout le contenu par celui du fichier firestore.rules du dépôt, puis cliquer sur Publier.';
-
 async function guard<T>(f: () => Promise<T>): Promise<T> {
   try {
     return await f();
