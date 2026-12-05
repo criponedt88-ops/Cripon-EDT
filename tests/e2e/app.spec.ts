@@ -2,8 +2,6 @@
  * Parcours complet sur la version de démonstration (données fictives, dépôt en mémoire),
  * servie sous /cripon-edt/ comme sur GitHub Pages.
  */
-import { readFileSync } from 'node:fs';
-import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
 
 function watchErrors(page: Page) {
@@ -39,13 +37,12 @@ async function dragTo(page: Page, from: { x: number; y: number }, to: { x: numbe
   await page.mouse.up();
 }
 
-test('parcours du jour : contraintes → glisser-déposer → sauvegarde → exports → historique', async ({ page }) => {
+test('parcours du jour : contraintes → glisser-déposer → remplaçant → sauvegarde → historique', async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.getByTestId('day-jeudi').click();
   const h1 = page.locator('h1', { hasText: /^Jeudi \d+ \S+ \d{4}$/ });
   await expect(h1).toBeVisible();
-  const dayTitle = (await h1.textContent())!.trim(); // « Jeudi 10 décembre 2026 » selon la date du jour
 
   // fenêtre de contraintes : absences et horaires uniquement
   const dlg = page.getByTestId('constraints-dialog');
@@ -89,34 +86,35 @@ test('parcours du jour : contraintes → glisser-déposer → sauvegarde → exp
   await page.getByRole('button', { name: 'Rétablir', exact: true }).click();
   await expect(tt.locator('td.moved', { hasText: /^Bureau$/ })).toHaveCount(2);
 
-  // double-clic sur l'en-tête : la colonne de l'absent devient celle d'un remplaçant
-  await tt.locator('thead th', { hasText: /^MORGAN/ }).first().dblclick();
+  // bouton « Remplacer » dans l'en-tête de l'absent : sa colonne devient celle d'un remplaçant
+  await expect(page.getByTestId('replace-column')).toHaveCount(1);
+  await page.getByTestId('replace-column').click();
   await page.getByTestId('rename-column').fill('REMPLAÇANT');
   await page.getByTestId('rename-column').press('Enter');
   await expect(tt.locator('thead th', { hasText: 'REMPLAÇANT' })).toBeVisible();
   await expect(page.getByTestId('uncovered-count')).toHaveCount(0);
+  await expect(page.getByTestId('replace-column')).toHaveCount(0);
+
+  // double-clic sur un autre en-tête : simple renommage
+  await tt.locator('thead th', { hasText: /^CAMILLE$/ }).dblclick();
+  await page.getByTestId('rename-column').fill('CAMILLE B');
+  await page.getByTestId('rename-column').press('Enter');
+  await expect(tt.locator('thead th', { hasText: /^CAMILLE B$/ })).toBeVisible();
+
+  // plus de boutons Word / PDF dans la barre du jour
+  await expect(page.getByTestId('export-word')).toHaveCount(0);
+  await expect(page.getByTestId('export-pdf')).toHaveCount(0);
 
   // sauvegarder
   await page.getByTestId('save').click();
   await page.getByTestId('confirm-save').click();
   await expect(page.getByText('Version validée enregistrée.')).toBeVisible();
 
-  // exports Word et PDF
-  const [word] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-word').click()]);
-  const docx = await JSZip.loadAsync(readFileSync((await word.path())!));
-  const xml = await docx.file('word/document.xml')!.async('string');
-  expect(xml).toContain(dayTitle.toUpperCase());
-  expect(xml).toContain('REMPLAÇANT');
-  expect(xml).toContain('w:vMerge');
-  const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-pdf').click()]);
-  expect(readFileSync((await pdf.path())!).subarray(0, 5).toString()).toBe('%PDF-');
-
-  // historique : la version figure et se consulte
+  // historique : un planning par journée, consultable
   await page.getByRole('link', { name: 'Historique' }).click();
-  await page.locator('[data-testid=history-days] button').first().click();
+  await expect(page.getByTestId('history-item')).toHaveCount(1);
+  await page.getByTestId('history-item').first().locator('button').first().click();
   await expect(page.getByText('Version validée').first()).toBeVisible();
-  await expect(page.getByText('Édition manuelle').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Voir' }).first().click();
   await expect(page.getByTestId('history-constraints')).toContainText('Morgan absent(e) toute la journée');
 
   // rouvrir la journée : la version enregistrée est rechargée (pas de fenêtre automatique)
@@ -185,7 +183,7 @@ test('aucune absence : le planning habituel reste tel quel', async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test('paramètres : import Word fictif, règles, diagnostic du solveur', async ({ page }) => {
+test('paramètres : import Word fictif, diagnostic du solveur', async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.goto('./#/parametres/modeles');
@@ -206,14 +204,109 @@ test('paramètres : import Word fictif, règles, diagnostic du solveur', async (
   await page.goto('./#/parametres/personnes');
   await expect(page.getByTestId('people-tab').locator('input[aria-label="Nom"][value="Alex"]')).toBeVisible();
 
-  // règles
-  await page.goto('./#/parametres/regles');
-  await page.getByTestId('rules-save').click();
-  await expect(page.getByText('Règles enregistrées.')).toBeVisible();
+  // plus d'onglet « Règles et arbitrages »
+  await expect(page.getByRole('link', { name: /Règles/ })).toHaveCount(0);
 
   // Web Worker + WebAssembly
   await page.goto('./#/parametres/diagnostic');
   await page.getByTestId('solver-test').click();
   await expect(page.getByTestId('solver-status')).toContainText('prêt', { timeout: 30_000 });
+  expect(errors).toEqual([]);
+});
+
+test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absents, impression, réinitialiser, nouveau, suppression', async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await page.getByTestId('day-jeudi').click();
+  await page.getByTestId('absent-morgan').check();
+  await page.getByTestId('apply-constraints').click();
+  const tt = page.getByTestId('timetable');
+  const wrap = page.locator('.tt-wrap');
+
+  // toutes les colonnes tiennent dans la page
+  const fits = () => wrap.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  expect(await fits()).toBe(true);
+
+  // sélection d'un poste : son horaire est surligné à gauche
+  await expect(tt.locator('td.time-sel')).toHaveCount(0);
+  await tt.locator('td.uncovered', { hasText: /^Bureau$/ }).click();
+  expect(await tt.locator('td.time-sel').count()).toBeGreaterThan(0);
+  await expect(tt.locator('td.time-sel').first()).toContainText('7h40');
+
+  // boîte à outils : poste appliqué immédiatement, plus de « Intervertir avec »
+  const editor = page.getByTestId('cell-editor');
+  await expect(editor.getByText('Intervertir avec')).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Permanence', exact: true }).click();
+  await expect(tt.locator('td.selected')).toHaveText(/^Permanence/);
+  await expect(tt.locator('td.uncovered', { hasText: /^Bureau$/ })).toHaveCount(0);
+  // repliable par le bouton rond
+  await page.getByTestId('toggle-toolbox').click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByTestId('toggle-toolbox')).toHaveText('+');
+  await page.getByTestId('toggle-toolbox').click();
+  await expect(page.getByTestId('cell-editor')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // colonne « À pourvoir » : ajoutée, alimentée par glisser-déposer, toujours dans la largeur de la page
+  await page.getByTestId('toggle-apourvoir').click();
+  await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await dragTo(page, await point(page, /^MORGAN/, '7h40'), await point(page, /^À POURVOIR$/, '7h40'));
+  await expect(tt.locator('td.col-apourvoir', { hasText: 'Permanence' })).toHaveCount(1);
+  await page.getByTestId('toggle-apourvoir').click(); // confirmation acceptée
+  await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
+
+  // masquer / afficher les absents
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
+  await page.getByTestId('hide-absents').click();
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(0);
+  await expect(page.getByTestId('hide-absents')).toHaveText('Afficher les absents');
+  await page.getByTestId('hide-absents').click();
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
+
+  // impression : absents masqués, ajusté à une page
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(0);
+  const scale = Number(await wrap.getAttribute('data-print-scale'));
+  expect(scale).toBeGreaterThan(0.2);
+  expect(scale).toBeLessThanOrEqual(1);
+  expect(await wrap.getAttribute('data-print-page')).toMatch(/^A4 (portrait|landscape)$/);
+  expect(await page.locator('#print-page-style').textContent()).toContain('@page');
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
+  await expect(page.locator('#print-page-style')).toHaveCount(0);
+
+  // réinitialiser : retour au planning de base, contraintes conservées
+  await page.getByTestId('reset').click();
+  await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toHaveCount(0);
+  await expect(page.getByTestId('uncovered-count')).toHaveText('14 créneau(x) non assuré(s)');
+
+  // sauvegarde : écrase la précédente (un seul planning par jour)
+  for (const label of ['premier', 'second']) {
+    await page.getByTestId('save').click();
+    await page.getByTestId('save-dialog').locator('input').fill(label);
+    await page.getByTestId('confirm-save').click();
+    await expect(page.getByTestId('save-dialog')).toHaveCount(0);
+  }
+  await page.getByRole('link', { name: 'Historique' }).click();
+  await expect(page.getByTestId('history-item')).toHaveCount(1);
+  await expect(page.getByTestId('history-item')).toContainText('second');
+
+  // « Nouveau » sous le jour : repart du planning de base
+  await page.getByRole('link', { name: 'Accueil' }).first().click();
+  await expect(page.getByTestId('new-jeudi')).toBeVisible();
+  await page.getByTestId('new-jeudi').click();
+  await expect(page.getByTestId('constraints-dialog')).toBeVisible();
+  await expect(page.getByTestId('absent-morgan')).not.toBeChecked();
+  await page.getByTestId('apply-constraints').click();
+  await expect(page.getByTestId('uncovered-count')).toHaveCount(0);
+
+  // historique : corbeille rouge
+  await page.getByRole('link', { name: 'Historique' }).click();
+  await page.getByTestId('delete-day').click();
+  await expect(page.getByTestId('history-item')).toHaveCount(0);
+  await expect(page.getByText('Aucune journée enregistrée.')).toBeVisible();
   expect(errors).toEqual([]);
 });

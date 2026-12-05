@@ -74,18 +74,18 @@ service cloud.firestore {
           && request.resource.data.date == date
           && request.resource.data.currentVersionId is string
           && request.resource.data.status in ['brouillon', 'valide'];
-        allow delete: if false;
+        allow delete: if owner();
 
-        // Versions de journée : historique immuable (une restauration crée une nouvelle version)
+        // Planning enregistré de la journée : écrasé à chaque sauvegarde, supprimable
         match /versions/{versionId} {
           allow read: if owner();
-          allow create: if owner() && isMap()
+          allow create, update: if owner() && isMap()
             && request.resource.data.date == date
             && request.resource.data.yearId == yearId
             && request.resource.data.plan is map
             && request.resource.data.status in ['brouillon', 'valide']
             && request.resource.data.createdAt is string;
-          allow update, delete: if false;
+          allow delete: if owner();
         }
       }
     }

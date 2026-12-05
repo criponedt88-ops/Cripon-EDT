@@ -2,8 +2,8 @@
 import { useEffect, useState } from 'react';
 import { ROLES, ROLE_CODES, type RoleCode } from '../../domain/roles';
 import { slug } from '../../domain/text';
-import { WEEKDAYS, WEEKDAY_LABEL, fmt, fmtRange, parseRange, type Weekday } from '../../domain/time';
-import { DEFAULT_RULES, SCHEMA_VERSION, type DayHours, type DayTemplate, type Person, type RuleSettings } from '../../domain/types';
+import { WEEKDAYS, WEEKDAY_LABEL, fmtRange, parseRange, type Weekday } from '../../domain/time';
+import { DEFAULT_RULES, SCHEMA_VERSION, type DayHours, type DayTemplate, type Person } from '../../domain/types';
 import type { Backup, TemplateRecord } from '../../storage/repository';
 import { ImportWizard } from '../components/ImportWizard';
 import { TemplateEditor } from '../components/TemplateEditor';
@@ -15,7 +15,6 @@ const TABS: [string, string][] = [
   ['annee', 'Année scolaire'],
   ['personnes', 'Personnes'],
   ['modeles', 'Modèles'],
-  ['regles', 'Règles et arbitrages'],
   ['sauvegarde', 'Sauvegarde'],
   ['diagnostic', 'Diagnostic'],
 ];
@@ -34,7 +33,6 @@ export function SettingsPage({ tab }: { tab: string }) {
       {tab === 'annee' && <YearTab />}
       {tab === 'personnes' && <PeopleTab />}
       {tab === 'modeles' && <TemplatesTab />}
-      {tab === 'regles' && <RulesTab />}
       {tab === 'sauvegarde' && <BackupTab />}
       {tab === 'diagnostic' && <DiagnosticTab />}
     </div>
@@ -420,81 +418,6 @@ function TemplatesTab() {
           </table>
         </Dialog>
       )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-function RulesTab() {
-  const app = useApp();
-  const [r, setR] = useState<RuleSettings>(app.rules);
-  useEffect(() => setR(app.rules), [app.rules]);
-  const num = (k: keyof RuleSettings, label: string, help: string, min = 0, max = 600) => (
-    <label className="field" key={k}>
-      <span>
-        {label} {help && <span className="muted">— {help}</span>}
-      </span>
-      <input type="number" min={min} max={max} value={r[k] as number} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} style={{ width: 100 }} />
-    </label>
-  );
-  const save = async () => {
-    if (r.permMaxExtreme < r.permMaxNormal) return app.notify('Le maximum extrême doit être ≥ au maximum normal.', 'error');
-    try {
-      await app.repo.saveRules(app.yearId, r);
-      await app.reload();
-      app.notify('Règles enregistrées.');
-    } catch (e) {
-      app.notify((e as Error).message, 'error');
-    }
-  };
-  return (
-    <div className="panel col" style={{ gap: 12, alignItems: 'stretch' }}>
-      <h3>Permanences et CPE</h3>
-      {num('permMaxNormal', 'Permanences max par AED (mode normal)', 'arbitrage : 3', 1, 10)}
-      {num('permMaxExtreme', 'Permanences max par AED (mode extrême)', 'arbitrage : 4', 1, 10)}
-      {num('consecutiveGap', 'Écart définissant deux permanences successives (min)', 'interdites hors modèle', 0, 120)}
-      {num('cpeMaxExtra', 'Missions ajoutables à la CPE (mode normal)', 'jamais de permanence, jamais le bureau du matin', 0, 10)}
-      {num('cpePauseMinutes', 'Pause minimale CPE (min)', '', 0, 120)}
-      <h3>Repas</h3>
-      {num('minMealMinutes', 'Durée minimale de repas (min)', 'exactement un repas par personne', 10, 90)}
-      <label className="field">
-        <span>Repas de 25 min</span>
-        <select value={r.meal25} onChange={(e) => setR({ ...r, meal25: e.target.value as RuleSettings['meal25'] })}>
-          <option value="alerte">Alerte : arbitrage exigé</option>
-          <option value="accepte">Accepté comme exception conservée du modèle</option>
-        </select>
-      </label>
-      <h3>Jours particuliers</h3>
-      <label className="field">
-        <span>Vendredi — rangs</span>
-        <select value={r.vendrediRangs} onChange={(e) => setR({ ...r, vendrediRangs: e.target.value as RuleSettings['vendrediRangs'] })}>
-          <option value="conserver">Conserver le modèle</option>
-          <option value="forcer2">Forcer 2 personnes aux rangs</option>
-        </select>
-      </label>
-      {num('vendrediBus16', 'Vendredi — personnes au bus de 16h', '', 0, 5)}
-      <label className="field">
-        <span>Mercredi — heure de bascule de la colonne commune</span>
-        <TimeInput value={r.mercrediBascule} onChange={(v) => v !== null && setR({ ...r, mercrediBascule: v })} label="Bascule mercredi" />
-        <span className="muted">Actuellement {fmt(r.mercrediBascule)}</span>
-      </label>
-      <h3>Calcul</h3>
-      {num('solverTimeoutProfile', 'Délai par proposition (s)', '', 2, 120)}
-      {num('solverTimeoutTotal', 'Délai total (s)', 'au-delà : arrêt et conservation de la dernière version', 5, 300)}
-      <label className="row">
-        <input type="checkbox" checked={r.showAPourvoir} onChange={(e) => setR({ ...r, showAPourvoir: e.target.checked })} /> Afficher la colonne « À pourvoir » par défaut
-      </label>
-      <label className="row">
-        <input type="checkbox" checked={r.fillFreeTime} onChange={(e) => setR({ ...r, fillFreeTime: e.target.checked })} /> Compléter le temps libre (aide bureau, puis gestion)
-      </label>
-      <div className="row">
-        <button onClick={() => setR(DEFAULT_RULES)}>Valeurs du cahier des charges</button>
-        <span className="spacer" />
-        <button className="primary" onClick={save} data-testid="rules-save">
-          Enregistrer
-        </button>
-      </div>
     </div>
   );
 }

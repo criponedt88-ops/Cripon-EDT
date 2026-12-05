@@ -3,8 +3,8 @@
 Application web de réorganisation quotidienne des emplois du temps de la vie scolaire (AED et CPE).
 À partir des cinq plannings hebdomadaires habituels (lundi → vendredi, importés depuis Word), la CPE
 indique les absences du jour ; l'application met en évidence les créneaux non assurés, que la CPE
-redistribue **à la main par glisser-déposer** (aucun changement automatique), puis enregistre une
-version et l'exporte en Word / PDF / impression.
+redistribue **à la main par glisser-déposer** (aucun changement automatique), puis enregistre le
+planning de la journée et l'imprime.
 
 > **Confidentialité.** Le dépôt ne contient que des **données fictives**. Ne déposez jamais sur GitHub
 > les plannings Word réels, le cahier des charges, une sauvegarde JSON ou tout document nominatif.
@@ -34,10 +34,10 @@ version et l'exporte en Word / PDF / impression.
 | Connexion | Firebase Authentication par **e-mail et mot de passe** (pas de connexion Google ; lien « Mot de passe oublié ? »). **Seul l'UID autorisé** entre ; tout autre compte est déconnecté immédiatement et refusé par les règles Firestore. Session limitée à l'onglet (aucune persistance locale sur un PC partagé). |
 | Modèles | Import des cinq `.docx` : fusions verticales, surlignages Word, cases sombres (indisponibilité), colonne CPE sans en-tête, colonne commune du mercredi « A/ B », notes « Principale adjointe » séparées des missions, horaires déduits. Éditeur de modèle et création sans Word. Versions restaurables. |
 | Contraintes du jour | Tableau du personnel : absent(e), arrivée, départ ; CPE absente ; identité de la colonne commune du mercredi. **Appliquer les contraintes** met en évidence les créneaux non assurés. |
-| Édition | **Éditeur manuel par glisser-déposer**, sans changement automatique : faire glisser une case vers une autre personne intervertit les créneaux des deux personnes sur les mêmes horaires ; **molette maintenue** pour sélectionner une partie d'un créneau ; **Maj** pour sélectionner plusieurs blocs ; **Suppr** pour vider la sélection ; **double-clic sur un en-tête** pour renommer une colonne (remplaçant). Aussi : texte, horaires, scinder, fusionner, copier / coller, vider, ajouter ; annuler / rétablir (Ctrl+Z / Ctrl+Y). |
-| Sauvegarde | Chaque enregistrement crée une version immuable (brouillon ou validé). Historique, consultation, restauration (nouvelle version). |
-| Exports | Word (fusions, surlignages, cases sombres, paysage au-delà de 6 colonnes), PDF, impression A4 fond blanc ; nom « EDT - Jeudi 3 décembre 2026 ». Colonne « À pourvoir » masquable (avec avertissement). |
-| Paramètres | Années scolaires, personnes (horaires par jour, alias, postes interdits), modèles, règles et arbitrages, sauvegarde JSON, diagnostic du solveur. |
+| Édition | **Éditeur manuel par glisser-déposer**, sans changement automatique : faire glisser une case vers une autre personne intervertit les créneaux des deux personnes sur les mêmes horaires ; **molette maintenue** pour sélectionner une partie d'un créneau ; **Maj** pour sélectionner plusieurs blocs ; **Suppr** pour vider la sélection ; **double-clic sur un en-tête** pour renommer une colonne, bouton **Remplacer** sous le nom d'un absent ; horaires de la sélection surlignés en bleu ; colonne **« À pourvoir »** à la demande ; **Masquer les absents** ; boîte à outils repliable, postes appliqués d'un clic ; toutes les colonnes tiennent dans la largeur de l'écran ; **Réinitialiser** (retour au planning de base). Aussi : texte, horaires, scinder, fusionner, copier / coller, vider, ajouter ; annuler / rétablir (Ctrl+Z / Ctrl+Y). |
+| Sauvegarde | **Un planning par journée** : chaque enregistrement écrase le précédent (brouillon ou validé). Bouton **Nouveau** sous chaque jour de l'accueil pour repartir du planning de base. Historique : consultation, ouverture, suppression (corbeille rouge). |
+| Impression | Sur **une seule page A4** (orientation et échelle calculées automatiquement), fond blanc, **couleurs des postes** conservées, personnes absentes toute la journée masquées. |
+| Paramètres | Années scolaires, personnes (horaires par jour, alias, postes interdits), modèles, sauvegarde JSON, diagnostic du solveur. |
 
 ---
 
@@ -81,7 +81,6 @@ deux valeurs sont identiques.
    - les **bornes proposées** (p. ex. jeudi 12h15 « fermeture ») à confirmer ;
    - l'aperçu.
 3. **Horaires de la CPE** : ils ne figurent pas dans les Word. Les saisir dans l'assistant ou dans **Paramètres → Personnes**.
-4. Vérifier **Paramètres → Règles et arbitrages** (valeurs par défaut = arbitrages du cahier des charges).
 
 ---
 
@@ -93,9 +92,11 @@ deux valeurs sont identiques.
 4. **Diviser un poste** : maintenir la **molette** enfoncée sur le début de la partie voulue (par exemple 7h40-7h55 dans le bureau 7h40-11h00), descendre jusqu'à la fin (par exemple 9h00-9h55), relâcher : la plage 7h40-9h55 est sélectionnée (pointillés). Maintenir ensuite le clic gauche dans la sélection et la glisser vers une autre personne. Échap annule la sélection.
 5. **Sélection multiple** : maintenir **Maj** et cliquer plusieurs cases (Maj + clic sur un bloc déjà sélectionné le retire) ; **Maj + molette** ajoute une plage à la sélection. Les blocs sélectionnés se glissent ensemble vers une même personne (chacun garde ses horaires ; refusé si deux blocs tombent aux mêmes heures).
 6. **Touche Suppr** (ou Retour arrière sur Mac) : vide le ou les blocs sélectionnés, ou la case cliquée. Les cases sombres (hors service) ne sont jamais effacées. Ctrl+Z annule.
-7. **Renommer une colonne** : double-cliquer sur l'en-tête, saisir le nom, Entrée. Renommer la colonne d'une personne absente toute la journée en fait celle d'un **remplaçant** : ses créneaux ne sont plus considérés comme non assurés.
-8. Autres retouches : cliquer une case (panneau d'édition à droite), double-cliquer pour éditer le texte, cliquer une case vide pour ajouter une mission. Annuler / Rétablir (Ctrl+Z / Ctrl+Y).
-9. **Sauvegarder**, puis **Word**, **PDF** ou **Imprimer** (la mention d'absence figure dans l'en-tête de colonne).
+7. **Remplacer un absent** : bouton **Remplacer** sous le nom de la personne absente toute la journée, saisir le nom du remplaçant, Entrée : ses créneaux ne sont plus considérés comme non assurés. Double-cliquer sur n'importe quel en-tête pour le renommer.
+8. **À pourvoir** : ajoute à droite une colonne « À POURVOIR » où déposer les créneaux à attribuer plus tard (cliquer à nouveau pour la retirer). **Masquer les absents** retire de l'affichage les colonnes des personnes absentes toute la journée.
+9. **Boîte à outils** (à droite) : cliquer une case, puis un poste (Permanence, Bureau…) : il est appliqué immédiatement. Le bouton rond « − » la replie (« + » pour la rouvrir) ; elle se rétrécit quand le jour compte beaucoup de colonnes. Double-cliquer une case pour éditer son texte, cliquer une case vide pour ajouter une mission. L'horaire de la case ou de la plage sélectionnée est surligné en bleu dans la colonne de gauche.
+10. **Réinitialiser** : revient au planning de base du jour (les contraintes sont conservées ; Ctrl+Z annule).
+11. **Sauvegarder** : le planning enregistré de la journée est remplacé par le nouveau. **Imprimer** : une page A4 avec les couleurs des postes, sans les absents (si les couleurs n'apparaissent pas, cocher « Graphiques d'arrière-plan » dans la fenêtre d'impression).
 
 Ne jamais saisir de **motif d'absence** : il n'est ni demandé ni enregistré.
 
@@ -108,7 +109,7 @@ Ne jamais saisir de **motif d'absence** : il n'est ni demandé ni enregistré.
 > dans le code (tests, diagnostic). Seuls le renommage « Tours des cours » et la suppression de
 > « portillon puis bus » à 16h s'appliquent automatiquement, à l'import des modèles.
 
-Réglables dans **Paramètres → Règles et arbitrages** (valeurs par défaut) :
+Valeurs par défaut utilisées par le moteur (l'onglet de réglage a été retiré des paramètres) :
 
 - Permanences : **3 maximum par AED** (4 en mode extrême) ; pas de permanences successives hors modèle (écart < 20 min).
 - CPE : **jamais de permanence** en mode normal, **jamais le bureau du matin** (réservé aux AED), au plus **2 missions ajoutées**, pause minimale 30 min.
@@ -131,7 +132,8 @@ Consignes de l'établissement (appliquées automatiquement, non réglables) :
 
 ## Sauvegarde, historique, années scolaires
 
-- **Historique** : toutes les journées enregistrées, leurs versions, consultation et restauration (crée une nouvelle version ; rien n'est effacé).
+- **Historique** : les journées enregistrées (un planning par jour, le dernier enregistré), consultation avec les contraintes du jour, **Ouvrir** pour le modifier, **corbeille rouge** pour le supprimer définitivement (le planning de base n'est pas touché).
+- **Accueil → Nouveau** (sous chaque jour) : nouveau planning à partir du planning de base ; l'enregistrer remplace celui de la journée.
 - **Paramètres → Sauvegarde** : export JSON de l'année (personnes, règles, modèles, journées et versions) et restauration. Le fichier contient des **données nominatives** : le conserver sur un support sûr, jamais sur GitHub.
 - **Paramètres → Année scolaire** : créer l'année suivante (en reprenant personnes, modèles et règles), activer, archiver.
 - Firestore conserve les données côté serveur ; le navigateur n'en garde aucune copie (cache mémoire uniquement, session limitée à l'onglet).
@@ -145,8 +147,8 @@ years/{2026-2027}
   rules/arbitrages
   templates/{lundi..vendredi}            → pointeur vers la version courante
     versions/{id}                        → immuables
-  days/{AAAA-MM-JJ}                      → pointeur + statut
-    versions/{id}                        → immuables
+  days/{AAAA-MM-JJ}                      → résumé + statut (supprimable)
+    versions/actuel                      → planning de la journée, écrasé à chaque sauvegarde
 ```
 
 ---
@@ -176,7 +178,7 @@ Version réelle (Firebase) en local, connexion par e-mail et mot de passe.
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript strict |
 | `npm test` | Tests unitaires (parseur français, import Word fictif, édition, validateur, exports) et scénarios du solveur |
-| `npm run test:security` | Règles Firestore dans l'émulateur : UID autorisé accepté, autre compte et anonyme refusés, versions immuables |
+| `npm run test:security` | Règles Firestore dans l'émulateur : UID autorisé accepté, autre compte et anonyme refusés, modèles immuables, planning du jour écrasable et supprimable par le seul propriétaire |
 | `npm run test:e2e` | Parcours complet dans Chromium sur la version de démonstration servie sous `/cripon-edt/` |
 | `npm run build` | Build de production (`dist/`) |
 | `npm run fixtures` | Régénère `tests/fixtures/jeudi.fictif.docx` (planning Word fictif) |
@@ -213,7 +215,7 @@ aucune clé Admin SDK ni serveur : l'application est entièrement statique.
 ## Sécurité
 
 - Accès restreint à **un seul UID**, vérifié dans l'application **et** dans les règles Firestore (qui font foi).
-- Versions de journées et de modèles **immuables** (création seule) ; schéma et identifiants validés par les règles ; tout autre chemin est fermé.
+- Versions de modèles **immuables** (création seule) ; planning de la journée écrasé à chaque sauvegarde et supprimable par le seul UID autorisé ; schéma et identifiants validés par les règles ; tout autre chemin est fermé.
 - Aucune persistance locale des données (cache Firestore en mémoire, session d'onglet) ; déconnexion = arrêt et nettoyage du client.
 - Aucun motif d'absence enregistré ; le motif d'une exception ne doit contenir aucune donnée personnelle.
 - Aucune donnée réelle dans le dépôt ni dans la CI ; le déploiement échoue si un `.docx` ou un `.pdf` se trouve dans le site publié.
@@ -226,5 +228,5 @@ aucune clé Admin SDK ni serveur : l'application est entièrement statique.
 - L'interprétation du français couvre les formulations courantes (absences, retards, départs, remplacements, ajouts, CPE absente, repas, interdictions, missions imposées, régénération) ; une phrase non comprise est signalée et doit être reformulée ou saisie via les formulaires.
 - Un texte de case non reconnu est traité comme mission personnalisée : il est conservé mais n'entre pas dans le calcul de couverture.
 - « Optimum prouvé » signifie optimal pour les règles modélisées ; si le délai est atteint, la meilleure solution trouvée est proposée et signalée comme telle. La CPE valide toujours le résultat.
-- Une version de journée est limitée à environ 900 Kio (largement suffisant pour un planning).
+- Un planning de journée est limité à environ 900 Kio (largement suffisant pour un planning).
 - L'usage hors ligne n'est pas pris en charge en version réelle (Firestore requis pour enregistrer).

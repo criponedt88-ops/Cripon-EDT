@@ -61,7 +61,10 @@ export interface Repository {
   listDayVersions(yearId: string, date: string): Promise<DayVersion[]>;
   getDayVersion(yearId: string, date: string, versionId: string): Promise<DayVersion | null>;
   /** Enregistre la version ET le pointeur ensemble (batch) */
+  /** Enregistre le planning du jour en écrasant l'enregistrement précédent (un seul par journée). */
   saveDayVersion(yearId: string, version: Omit<DayVersion, 'id'>): Promise<DayVersion>;
+  /** Supprime le planning enregistré d'une journée. */
+  deleteDay(yearId: string, date: string): Promise<void>;
 }
 
 /** Retire les undefined (refusés par Firestore) et clone. */

@@ -114,7 +114,7 @@ function Shell() {
         {!app.ready ? (
           <div className="muted">Chargement des données…</div>
         ) : page === 'jour' && route[1] ? (
-          <DayPage key={route[1]} date={route[1]} />
+          <DayPage key={route.join('/')} date={route[1]} fresh={route[2] === 'nouveau'} />
         ) : page === 'historique' ? (
           <HistoryPage />
         ) : page === 'parametres' ? (

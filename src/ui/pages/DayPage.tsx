@@ -1,21 +1,22 @@
 /** Écran du jour : contraintes (absences), puis édition manuelle du planning par glisser-déposer. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { absenceLabel, uncoveredCells } from '../../domain/absences';
 import * as E from '../../domain/edit';
 import { fmt, fmtRange, longDate, weekdayOf } from '../../domain/time';
 import type { DayVersion, GridRow, Para, Person, Plan } from '../../domain/types';
-import { exportFileName } from '../../exports/common';
 import { APOURVOIR_COL } from '../../solver/assemble';
 import { CellEditor, type EditAction } from '../components/CellEditor';
 import { ConstraintsDialog, describeEvent, type ConstraintsValue } from '../components/ConstraintsDialog';
 import { Legend, Timetable, type SwapMove, type TimeRange } from '../components/Timetable';
-import { Dialog, download } from '../components/widgets';
+import { Dialog } from '../components/widgets';
 import { go } from '../router';
 import { useApp } from '../state';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-export function DayPage({ date }: { date: string }) {
+/** `fresh` : nouveau planning à partir du modèle de base (la sauvegarde existante sera écrasée). */
+export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean }) {
   const app = useApp();
   const weekday = weekdayOf(date);
   const tpl = weekday ? app.templates[weekday] ?? null : null;
@@ -36,6 +37,10 @@ export function DayPage({ date }: { date: string }) {
   const [clipboard, setClipboard] = useState<Para[] | null>(null);
   const [saveDlg, setSaveDlg] = useState<{ label: string } | null>(null);
   const [printDlg, setPrintDlg] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [hideAbsents, setHideAbsents] = useState(false);
+  const [toolboxOpen, setToolboxOpen] = useState(true);
+  const gridRef = useRef<HTMLDivElement>(null);
 
   // ---- chargement
   useEffect(() => {
@@ -44,7 +49,7 @@ export function DayPage({ date }: { date: string }) {
       try {
         const d = await app.repo.getDay(app.yearId, date);
         if (!alive) return;
-        if (d) {
+        if (d && !fresh) {
           const v = d.version;
           setSaved(v);
           setPeople(mergePeople(v.people, app.people));
@@ -79,6 +84,12 @@ export function DayPage({ date }: { date: string }) {
   }, [plan, constraints.events, people]);
 
   const pendingCount = plan?.cells.filter((c) => c.pending).length ?? 0;
+  /** Colonnes des personnes absentes toute la journée */
+  const fullAbsent = useMemo(() => new Set([...absentCols].filter(([, l]) => l === 'absent(e)').map(([id]) => id)), [absentCols]);
+  const hiddenCols = hideAbsents || printing ? fullAbsent : undefined;
+  const hasAPourvoir = !!plan?.columns.some((c) => c.id === APOURVOIR_COL);
+  const visibleCount = (plan?.columns.length ?? 0) - (hiddenCols?.size ?? 0);
+  const sideWidth = !toolboxOpen ? 40 : visibleCount >= 9 ? 240 : visibleCount >= 7 ? 270 : 320;
 
   // ---- édition
   const apply = useCallback(
@@ -138,8 +149,6 @@ export function DayPage({ date }: { date: string }) {
         if (!next) return app.notify('Aucune case contiguë en dessous dans cette colonne.', 'error');
         return apply((p) => E.mergeCells(p, c.id, next.id), `Fusion ${tag}`);
       }
-      case 'move':
-        return apply((p) => E.swapRange(p, c.col, a.toCol, c.start, c.end), `Interverti ${tag} ↔ ${header(a.toCol)}`);
       case 'paste':
         if (clipboard) apply((p) => E.pasteInto(p, c.id, clipboard), `Collé (${tag})`);
         return;
@@ -151,7 +160,6 @@ export function DayPage({ date }: { date: string }) {
 
   const onCellClick = (cell: { id: string; col: string }) => {
     setRanges([]);
-    if (cell.col === APOURVOIR_COL) return;
     if (swapFrom && swapFrom !== cell.id) {
       const a = swapFrom;
       setSwapFrom(null);
@@ -182,12 +190,36 @@ export function DayPage({ date }: { date: string }) {
       return;
     }
     const c = selCell;
-    if (!c || c.dark || c.col === APOURVOIR_COL) return;
+    if (!c || c.dark) return;
     setSelected(null);
     apply((p) => E.clearRanges(p, [{ col: c.col, start: c.start, end: c.end }]), `Vidé ${header(c.col)} ${fmtRange(c.start, c.end)}`);
   };
   const deleteRef = useRef(deleteSelection);
   deleteRef.current = deleteSelection;
+
+  /** Réinitialiser : retour au planning de base (contraintes du jour conservées, annulable). */
+  const resetPlan = () => {
+    if (!reference) return;
+    if (!confirm('Réinitialiser le planning à partir du planning de base ? Toutes les modifications de la journée sont retirées (les contraintes du jour sont conservées). Ctrl+Z pour annuler.')) return;
+    setSelected(null);
+    setEmptySel(null);
+    setRanges([]);
+    apply(() => clone(reference), 'Réinitialisation');
+  };
+
+  const toggleAPourvoir = () => {
+    if (!plan) return;
+    if (!hasAPourvoir) {
+      apply(E.addAPourvoir, 'Colonne « À pourvoir » ajoutée');
+      return;
+    }
+    const n = plan.cells.filter((c) => c.col === APOURVOIR_COL && !c.dark).length;
+    if (n && !confirm(`La colonne « À pourvoir » contient ${n} créneau(x) : la retirer quand même ? Ces créneaux seront supprimés.`)) return;
+    if (selCell?.col === APOURVOIR_COL) setSelected(null);
+    if (emptySel?.col === APOURVOIR_COL) setEmptySel(null);
+    setRanges((r) => r.filter((x) => x.col !== APOURVOIR_COL));
+    apply((p) => E.removeColumn(p, APOURVOIR_COL), 'Colonne « À pourvoir » retirée');
+  };
 
   // ---- contraintes : mise en évidence des créneaux non assurés
   const applyConstraints = (v: ConstraintsValue) => {
@@ -226,6 +258,7 @@ export function DayPage({ date }: { date: string }) {
       });
       setSaved(v);
       setSaveDlg(null);
+      if (fresh) history.replaceState(null, '', `#/jour/${date}`);
       setDirty(false);
       app.notify(status === 'valide' ? 'Version validée enregistrée.' : `Brouillon enregistré (${pendingCount} case(s) non validée(s)).`);
     } catch (e) {
@@ -233,28 +266,24 @@ export function DayPage({ date }: { date: string }) {
     }
   };
 
-  // ---- exports : la mention d'absence figure dans l'en-tête
-  const exportPlan = (): Plan | null => {
-    if (!plan) return null;
-    const p = clone(plan);
-    for (const c of p.columns) {
-      const l = absentCols.get(c.id);
-      if (l) c.header = `${c.header || 'CPE'} (${l})`;
-    }
-    return p;
-  };
-  const doWord = async () => {
-    const p = exportPlan();
-    if (!p) return;
-    const { exportWord } = await import('../../exports/word');
-    download(exportFileName(date, 'docx'), await exportWord(p, { date, hideAPourvoir: true }));
-  };
-  const doPdf = async () => {
-    const p = exportPlan();
-    if (!p) return;
-    const { exportPdf } = await import('../../exports/pdf');
-    download(exportFileName(date, 'pdf'), exportPdf(p, { date, hideAPourvoir: true }));
-  };
+  // ---- impression : absents masqués, une seule page A4, couleurs des postes
+  useEffect(() => {
+    const before = () => {
+      flushSync(() => setPrinting(true));
+      fitToPage(gridRef.current);
+    };
+    const after = () => {
+      unfit(gridRef.current);
+      setPrinting(false);
+    };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+      unfit(gridRef.current);
+    };
+  }, []);
   const doPrint = () => {
     setPrintDlg(false);
     setTimeout(() => window.print(), 50);
@@ -309,7 +338,7 @@ export function DayPage({ date }: { date: string }) {
   const absents = constraints.events.filter((e) => e.type !== 'identity');
 
   return (
-    <div className="print-hide-apourvoir">
+    <div>
       <div className="row noprint" style={{ marginBottom: 8 }}>
         <h1 className="grow" style={{ margin: 0 }}>
           {title}
@@ -333,23 +362,30 @@ export function DayPage({ date }: { date: string }) {
         <button onClick={() => setHist((h) => (h ? E.redo(h) : h))} disabled={!hist?.future.length} title="Ctrl+Y">
           Rétablir
         </button>
+        <button onClick={resetPlan} data-testid="reset">
+          Réinitialiser
+        </button>
         {pendingCount > 0 && (
           <button onClick={() => apply(E.validateAll, 'Tout valider')} data-testid="validate-all">
             Tout valider ({pendingCount})
           </button>
         )}
         <span className="sep" />
+        <button className={hasAPourvoir ? 'active' : undefined} onClick={toggleAPourvoir} aria-pressed={hasAPourvoir} data-testid="toggle-apourvoir" title="Ajouter ou retirer la colonne des créneaux à pourvoir">
+          À pourvoir
+        </button>
+        {fullAbsent.size > 0 && (
+          <button className={hideAbsents ? 'active' : undefined} onClick={() => setHideAbsents((x) => !x)} aria-pressed={hideAbsents} data-testid="hide-absents">
+            {hideAbsents ? 'Afficher les absents' : 'Masquer les absents'}
+          </button>
+        )}
+        <span className="sep" />
         <button className="primary" onClick={() => setSaveDlg({ label: '' })} data-testid="save">
           Sauvegarder
         </button>
-        <span className="sep" />
-        <button onClick={doWord} data-testid="export-word">
-          Word
+        <button onClick={() => setPrintDlg(true)} data-testid="print">
+          Imprimer
         </button>
-        <button onClick={doPdf} data-testid="export-pdf">
-          PDF
-        </button>
-        <button onClick={() => setPrintDlg(true)}>Imprimer</button>
         <span className="spacer" />
         <button className="ghost" onClick={() => (dirty && !confirm('Quitter sans enregistrer ?') ? null : go(''))}>
           ← Accueil
@@ -366,15 +402,16 @@ export function DayPage({ date }: { date: string }) {
           {ranges.length} bloc(s) sélectionné(s) : les faire glisser vers une autre personne, ou Suppr pour les vider. Maj + clic pour ajouter ou retirer un bloc, Échap pour désélectionner.
         </div>
       )}
-      <div className="layout-day">
-        <div>
+      <div className={`layout-day ${visibleCount >= 7 ? 'compact' : ''} ${printing ? 'print-mode' : ''}`} style={{ '--side-w': `${sideWidth}px` } as React.CSSProperties}>
+        <div ref={gridRef}>
           <Timetable
             plan={plan}
             title={title}
             selectedId={selected}
             uncovered={uncovered}
             absentCols={absentCols}
-            hideAPourvoir
+            hiddenCols={hiddenCols}
+            emptySel={emptySel ? { col: emptySel.col, rowId: emptySel.row.id } : null}
             onCellClick={onCellClick}
             onCellDoubleClick={(c) => {
               setSelected(c.id);
@@ -382,7 +419,6 @@ export function DayPage({ date }: { date: string }) {
             }}
             onEmptyClick={(col, row) => {
               setRanges([]);
-              if (col === APOURVOIR_COL) return;
               setSelected(null);
               setEmptySel({ col, row });
             }}
@@ -404,8 +440,19 @@ export function DayPage({ date }: { date: string }) {
           />
           <Legend />
         </div>
-        <div className="col side noprint">
+        <div className={`col side noprint ${toolboxOpen ? '' : 'collapsed'}`}>
           <div className="panel">
+            <button
+              className="toolbox-toggle"
+              onClick={() => setToolboxOpen((x) => !x)}
+              aria-label={toolboxOpen ? 'Replier la boîte à outils' : 'Déplier la boîte à outils'}
+              title={toolboxOpen ? 'Replier la boîte à outils' : 'Déplier la boîte à outils'}
+              aria-expanded={toolboxOpen}
+              data-testid="toggle-toolbox"
+            >
+              {toolboxOpen ? '−' : '+'}
+            </button>
+            {toolboxOpen && (
             <CellEditor
               plan={plan}
               cell={selCell}
@@ -418,6 +465,7 @@ export function DayPage({ date }: { date: string }) {
                 setEmptySel(null);
               }}
             />
+            )}
           </div>
         </div>
       </div>
@@ -467,11 +515,64 @@ export function DayPage({ date }: { date: string }) {
           }
         >
           {uncovered.size > 0 && <div className="issue warning">{uncovered.size} créneau(x) restent non assurés : ils apparaîtront en rose sur l’impression.</div>}
-          <p className="muted">Format A4, fond blanc ; choisir « Paysage » dans la fenêtre d’impression si le planning compte beaucoup de colonnes.</p>
+          <p className="muted">
+            Le planning tient sur une page A4 (portrait ou paysage, choisi automatiquement), avec les couleurs des postes. Les personnes absentes toute la journée ne sont pas imprimées. Si les couleurs n’apparaissent pas, cocher « Graphiques d’arrière-plan » dans la fenêtre
+            d’impression.
+          </p>
         </Dialog>
       )}
     </div>
   );
+}
+
+// ---- ajustement à une page A4 (marges 8 mm) : orientation et échelle calculées sur la mise en page d'impression
+const MM = 96 / 25.4;
+const PAGES = [
+  { size: 'A4 portrait', w: (210 - 16) * MM, h: (297 - 16) * MM },
+  { size: 'A4 landscape', w: (297 - 16) * MM, h: (210 - 16) * MM },
+];
+
+function fitToPage(host: HTMLElement | null): void {
+  const wrap = host?.querySelector<HTMLElement>('.tt-wrap');
+  if (!wrap) return;
+  const measure = (w: number) => {
+    wrap.style.width = `${w}px`;
+    return { h: wrap.scrollHeight, w: wrap.scrollWidth };
+  };
+  let best = { page: PAGES[0], scale: 0 };
+  for (const page of PAGES) {
+    const m = measure(page.w);
+    const scale = Math.min(1, (page.h - 4) / m.h, page.w / m.w);
+    if (scale > best.scale + 0.02) best = { page, scale };
+  }
+  // la grille est élargie à l'échelle réduite pour occuper toute la largeur de la page
+  let scale = best.scale;
+  for (let i = 0; i < 3 && scale < 1; i++) {
+    const m = measure(best.page.w / scale);
+    scale = Math.min(scale, (best.page.h - 4) / m.h);
+  }
+  wrap.style.width = `${best.page.w / scale}px`;
+  wrap.style.zoom = String(Math.floor(scale * 1000) / 1000);
+  let st = document.getElementById('print-page-style');
+  if (!st) {
+    st = document.createElement('style');
+    st.id = 'print-page-style';
+    document.head.appendChild(st);
+  }
+  st.textContent = `@page { size: ${best.page.size}; margin: 8mm; }`;
+  wrap.dataset.printScale = wrap.style.zoom;
+  wrap.dataset.printPage = best.page.size;
+}
+
+function unfit(host: HTMLElement | null): void {
+  const wrap = host?.querySelector<HTMLElement>('.tt-wrap');
+  if (wrap) {
+    wrap.style.width = '';
+    wrap.style.zoom = '';
+    delete wrap.dataset.printScale;
+    delete wrap.dataset.printPage;
+  }
+  document.getElementById('print-page-style')?.remove();
 }
 
 /** Personnes de la version (figées) complétées par les nouvelles fiches éventuelles. */

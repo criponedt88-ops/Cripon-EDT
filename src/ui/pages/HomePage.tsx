@@ -31,14 +31,28 @@ export function HomePage() {
           const date = nextDateFor(wd, today);
           const saved = days.find((d) => d.date === date);
           return (
-            <button key={wd} className={`daycard ${wd === todayWd ? 'today' : ''}`} onClick={() => go(`jour/${date}`)} data-testid={`day-${wd}`} disabled={!app.templates[wd]}>
-              <div className="big">{WEEKDAY_LABEL[wd]}</div>
-              <div className="muted">{longDate(date)}</div>
-              <div style={{ marginTop: 6 }}>
-                {wd === todayWd && <span className="badge ok">Aujourd’hui</span>}{' '}
-                {saved ? <span className={`badge ${saved.status === 'valide' ? 'ok' : 'warn'}`}>{saved.status === 'valide' ? 'Validé' : 'Brouillon'}</span> : <span className="badge">Planning habituel</span>}
-              </div>
-            </button>
+            <div key={wd} className="daycol">
+              <button className={`daycard ${wd === todayWd ? 'today' : ''}`} onClick={() => go(`jour/${date}`)} data-testid={`day-${wd}`} disabled={!app.templates[wd]}>
+                <div className="big">{WEEKDAY_LABEL[wd]}</div>
+                <div className="muted">{longDate(date)}</div>
+                <div style={{ marginTop: 6 }}>
+                  {wd === todayWd && <span className="badge ok">Aujourd’hui</span>}{' '}
+                  {saved ? <span className={`badge ${saved.status === 'valide' ? 'ok' : 'warn'}`}>{saved.status === 'valide' ? 'Modifié · validé' : 'Modifié · brouillon'}</span> : <span className="badge">Planning habituel</span>}
+                </div>
+              </button>
+              <button
+                className="small"
+                disabled={!app.templates[wd]}
+                data-testid={`new-${wd}`}
+                title="Repartir du planning de base enregistré"
+                onClick={() => {
+                  if (saved && !confirm(`Un planning modifié existe déjà pour le ${longDate(date)}. Repartir du planning de base ? Il sera remplacé à la prochaine sauvegarde.`)) return;
+                  go(`jour/${date}/nouveau`);
+                }}
+              >
+                Nouveau
+              </button>
+            </div>
           );
         })}
       </div>

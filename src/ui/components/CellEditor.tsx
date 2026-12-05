@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { HIGHLIGHT_WEB, paraText, parseLabel, ROLES, type RoleCode } from '../../domain/roles';
 import { fmtRange, type Minute } from '../../domain/time';
 import type { GridCell, GridRow, Para, Plan } from '../../domain/types';
-import { APOURVOIR_COL } from '../../solver/assemble';
 import { RunsView } from './Timetable';
 import { TimeInput } from './widgets';
 
@@ -15,7 +14,6 @@ export type EditAction =
   | { kind: 'unlock' }
   | { kind: 'split'; at: Minute }
   | { kind: 'mergeNext' }
-  | { kind: 'move'; toCol: string }
   | { kind: 'swapMode' }
   | { kind: 'copy' }
   | { kind: 'paste' }
@@ -68,16 +66,15 @@ export function CellEditor(props: {
   }, [cell?.id, props.empty?.col, props.empty?.row.id]);
 
   if (!cell && !props.empty) {
-    return <p className="muted">Cliquer sur une case pour l’éditer (double-clic : édition directe). Cliquer sur une case vide pour ajouter une mission.</p>;
+    return <p className="muted" style={{ paddingRight: 28 }}>Cliquer sur une case pour l’éditer (double-clic : édition directe). Cliquer sur une case vide pour ajouter une mission.</p>;
   }
   const colId = cell?.col ?? props.empty!.col;
   const col = plan.columns.find((c) => c.id === colId);
-  if (colId === APOURVOIR_COL) return <p className="muted">Colonne « À pourvoir » : calculée à partir des déficits.</p>;
 
   if (!cell && props.empty) {
     return (
       <div className="col" data-testid="cell-editor">
-        <strong>Nouvelle case — {col?.header || 'CPE'}</strong>
+        <strong style={{ paddingRight: 28 }}>Nouvelle case — {col?.header || 'CPE'}</strong>
         <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Texte de la mission" style={{ minHeight: 50 }} />
         <RoleChips text={text} />
         <div className="row">
@@ -85,8 +82,14 @@ export function CellEditor(props: {
           <TimeInput value={end} onChange={setEnd} label="Fin" />
         </div>
         <div className="row">
-          {QUICK.slice(0, 8).map((r) => (
-            <button key={r} className="small" onClick={() => setText(ROLES[r].canonical)}>
+          {QUICK.map((r) => (
+            <button
+              key={r}
+              className="small"
+              disabled={start === null || end === null}
+              title="Ajouter ce poste immédiatement"
+              onClick={() => props.onAction({ kind: 'add', col: colId, start: start!, end: end!, text: ROLES[r].canonical })}
+            >
               {ROLES[r].label}
             </button>
           ))}
@@ -110,7 +113,7 @@ export function CellEditor(props: {
   return (
     <div className="col" data-testid="cell-editor">
       <div className="row">
-        <strong className="grow">
+        <strong className="grow" style={{ paddingRight: 28 }}>
           {col?.header || 'CPE'} — {fmtRange(c.start, c.end)}
         </strong>
         {locked && <span className="badge">🔒 verrouillée</span>}
@@ -122,7 +125,16 @@ export function CellEditor(props: {
       <RoleChips text={text} />
       <div className="row">
         {QUICK.map((r) => (
-          <button key={r} className="small" disabled={locked} onClick={() => setText(ROLES[r].canonical)} title="Poste canonique">
+          <button
+            key={r}
+            className="small"
+            disabled={locked}
+            title="Appliquer ce poste immédiatement"
+            onClick={() => {
+              setText(ROLES[r].canonical);
+              if (ROLES[r].canonical !== paraText(c.paras)) props.onAction({ kind: 'text', text: ROLES[r].canonical });
+            }}
+          >
             {ROLES[r].label}
           </button>
         ))}
@@ -151,33 +163,14 @@ export function CellEditor(props: {
         </button>
       </div>
       <div className="row">
-        <span>Intervertir avec</span>
-        <select
-          disabled={locked}
-          value=""
-          onChange={(e) => e.target.value && props.onAction({ kind: 'move', toCol: e.target.value })}
-          aria-label="Intervertir avec"
-          title="Intervertit les créneaux des deux personnes sur les mêmes horaires"
-        >
-          <option value="">—</option>
-          {plan.columns
-            .filter((x) => x.id !== c.col && x.id !== APOURVOIR_COL)
-            .map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.header || 'CPE'}
-              </option>
-            ))}
-        </select>
-        <button className="small" disabled={locked} onClick={() => props.onAction({ kind: 'swapMode' })}>
-          {props.swapping ? 'Cliquer la case cible…' : 'Échanger avec…'}
-        </button>
-      </div>
-      <div className="row">
         <button className="small" onClick={() => props.onAction({ kind: 'copy' })}>
           Copier
         </button>
         <button className="small" disabled={locked || !props.clipboard} onClick={() => props.onAction({ kind: 'paste' })}>
           Coller
+        </button>
+        <button className="small" disabled={locked} onClick={() => props.onAction({ kind: 'swapMode' })}>
+          {props.swapping ? 'Cliquer la case cible…' : 'Échanger avec…'}
         </button>
         <button className="small danger" disabled={locked} onClick={() => props.onAction({ kind: 'delete' })}>
           Vider

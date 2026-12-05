@@ -32,6 +32,9 @@ async function guard<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Identifiant unique de l'enregistrement d'une journée (écrasé à chaque sauvegarde). */
+const CURRENT = 'actuel';
+
 export class FirestoreRepo implements Repository {
   readonly kind = 'firestore' as const;
   constructor(private db: Firestore) {}
@@ -125,16 +128,28 @@ export class FirestoreRepo implements Repository {
   }
   saveDayVersion(yearId: string, version: Omit<DayVersion, 'id'>) {
     return guard(async () => {
-      const ref = doc(collection(this.db, 'years', yearId, 'days', version.date, 'versions'));
-      const v = { ...clean(version), id: ref.id } as DayVersion;
+      // un seul enregistrement par journée : le précédent est écrasé
+      const ref = doc(this.db, 'years', yearId, 'days', version.date, 'versions', CURRENT);
+      const v = { ...clean(version), id: CURRENT, parentVersionId: null } as DayVersion;
       const size = new Blob([JSON.stringify(v)]).size;
-      if (size > 900_000) throw new Error(`Version trop volumineuse (${Math.round(size / 1024)} Kio).`);
-      const summary: DaySummary = { date: v.date, weekday: v.weekday, currentVersionId: ref.id, status: v.status, updatedAt: v.createdAt, label: v.label };
+      if (size > 900_000) throw new Error(`Planning trop volumineux (${Math.round(size / 1024)} Kio).`);
+      const summary: DaySummary = { date: v.date, weekday: v.weekday, currentVersionId: CURRENT, status: v.status, updatedAt: v.createdAt, label: v.label };
+      const old = await getDocs(collection(this.db, 'years', yearId, 'days', version.date, 'versions'));
       const b = writeBatch(this.db);
+      for (const d of old.docs) if (d.id !== CURRENT) b.delete(d.ref);
       b.set(ref, v);
       b.set(doc(this.db, 'years', yearId, 'days', version.date), summary);
       await b.commit();
       return v;
+    });
+  }
+  deleteDay(yearId: string, date: string) {
+    return guard(async () => {
+      const old = await getDocs(collection(this.db, 'years', yearId, 'days', date, 'versions'));
+      const b = writeBatch(this.db);
+      for (const d of old.docs) b.delete(d.ref);
+      b.delete(doc(this.db, 'years', yearId, 'days', date));
+      await b.commit();
     });
   }
 }

@@ -221,3 +221,20 @@ describe('sélection multiple et touche Suppr', () => {
     ).toThrow(/se chevauchent/);
   });
 });
+
+describe('colonne « À pourvoir »', () => {
+  it('s’ajoute une seule fois, reçoit des créneaux par glisser-déposer et se retire avec ses cases', () => {
+    const p0 = base();
+    const p1 = E.addAPourvoir(p0);
+    expect(p1.columns.at(-1)).toMatchObject({ id: 'col_apourvoir', header: 'À POURVOIR', personId: null });
+    expect(E.addAPourvoir(p1)).toBe(p1);
+    const src = p1.cells.find((c) => !c.dark && c.col !== 'col_apourvoir')!;
+    const p2 = E.swapRange(p1, src.col, 'col_apourvoir', src.start, src.end);
+    const moved = p2.cells.filter((c) => c.col === 'col_apourvoir');
+    expect(moved.map((c) => paraText(c.paras))).toEqual([paraText(src.paras)]);
+    const p3 = E.removeColumn(p2, 'col_apourvoir');
+    expect(p3.columns.some((c) => c.id === 'col_apourvoir')).toBe(false);
+    expect(p3.cells.some((c) => c.col === 'col_apourvoir')).toBe(false);
+    expect(p0.columns.some((c) => c.id === 'col_apourvoir')).toBe(false); // pas d'effet de bord
+  });
+});

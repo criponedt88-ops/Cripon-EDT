@@ -3,7 +3,7 @@ import { autoParas, paraText } from './roles';
 import { uid } from './text';
 import { fmtRange, type Minute } from './time';
 import type { GridCell, Para, Plan } from './types';
-import { buildRows } from '../solver/assemble';
+import { APOURVOIR_COL, buildRows } from '../solver/assemble';
 
 export class EditError extends Error {}
 
@@ -220,6 +220,23 @@ export function renameColumn(plan: Plan, colId: string, header: string, opts: { 
     delete col.candidates;
   }
   return p;
+}
+
+/** Ajoute la colonne « À pourvoir » (créneaux à attribuer), à droite du planning. */
+export function addAPourvoir(plan: Plan): Plan {
+  if (plan.columns.some((c) => c.id === APOURVOIR_COL)) return plan;
+  const p = clonePlan(plan);
+  p.columns.push({ id: APOURVOIR_COL, header: 'À POURVOIR', kind: 'extra', personId: null });
+  return p;
+}
+
+/** Retire une colonne et toutes ses cases. */
+export function removeColumn(plan: Plan, colId: string): Plan {
+  if (!plan.columns.some((c) => c.id === colId)) return plan;
+  const p = clonePlan(plan);
+  p.columns = p.columns.filter((c) => c.id !== colId);
+  p.cells = p.cells.filter((c) => c.col !== colId);
+  return finalize(p);
 }
 
 export function pasteInto(plan: Plan, cellId: string, paras: Para[]): Plan {

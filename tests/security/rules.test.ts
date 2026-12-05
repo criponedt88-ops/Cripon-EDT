@@ -1,6 +1,6 @@
 /**
  * Règles Firestore (émulateur) : seul l'UID autorisé lit et écrit ; tout autre
- * compte et l'accès anonyme sont refusés ; les versions sont immuables.
+ * compte et l'accès anonyme sont refusés ; les versions de modèle sont immuables.
  * Exécution : npm run test:security (données fictives uniquement).
  */
 import { readFileSync } from 'node:fs';
@@ -60,6 +60,14 @@ describe('règles Firestore', () => {
     const day = await repo.getDay('2026-2027', '2026-12-03');
     expect(day?.version.id).toBe(v.id);
     expect((await repo.listDayVersions('2026-2027', '2026-12-03')).length).toBe(1);
+    // une nouvelle sauvegarde écrase la précédente
+    await repo.saveDayVersion('2026-2027', { ...v, label: 'Modifié', createdAt: new Date().toISOString() });
+    const again = await repo.listDayVersions('2026-2027', '2026-12-03');
+    expect(again.map((x) => x.label)).toEqual(['Modifié']);
+    // suppression (corbeille de l'historique)
+    await repo.deleteDay('2026-2027', '2026-12-03');
+    expect(await repo.getDay('2026-2027', '2026-12-03')).toBeNull();
+    expect(await repo.listDays('2026-2027')).toEqual([]);
     expect((await repo.listPeople('2026-2027')).length).toBe(demoPeople().length);
     await repo.deletePerson('2026-2027', demoPeople()[0].id);
   });
@@ -81,7 +89,7 @@ describe('règles Firestore', () => {
     await expect(new FirestoreRepo(anon).listYears()).rejects.toThrow(/Accès refusé/);
   });
 
-  it('les versions de journée et de modèle sont immuables', async () => {
+  it('les versions de modèle sont immuables ; un autre compte ne peut supprimer aucune journée', async () => {
     const db = modularDb(AUTHORIZED_UID);
     const repo = new FirestoreRepo(db);
     await repo.saveYear({ id: '2026-2027', label: '2026–2027', archived: false, createdAt: new Date().toISOString() });
@@ -91,6 +99,9 @@ describe('règles Firestore', () => {
     await assertFails(updateDoc(vref, { createdAt: 'x' }));
     await assertFails(deleteDoc(vref));
     await assertFails(deleteDoc(doc(db, 'years/2026-2027')));
+    await setDoc(doc(db, 'years/2026-2027/days/2026-12-03'), { date: '2026-12-03', currentVersionId: 'actuel', status: 'valide' });
+    await assertFails(deleteDoc(doc(modularDb('un-autre-compte'), 'years/2026-2027/days/2026-12-03')));
+    await assertSucceeds(deleteDoc(doc(db, 'years/2026-2027/days/2026-12-03')));
   });
 
   it('les écritures mal formées sont refusées même pour le propriétaire', async () => {

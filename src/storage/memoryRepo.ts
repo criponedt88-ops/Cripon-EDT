@@ -91,12 +91,15 @@ export class MemoryRepo implements Repository {
   }
   async saveDayVersion(yearId: string, version: Omit<DayVersion, 'id'>) {
     this.check();
-    const v: DayVersion = { ...clean(version), id: uid('v') } as DayVersion;
+    const v: DayVersion = { ...clean(version), id: 'actuel', parentVersionId: null } as DayVersion;
     const key = `${yearId}/${version.date}`;
-    const list = this.versions.get(key) ?? [];
-    list.push(v);
-    this.versions.set(key, list);
+    this.versions.set(key, [v]);
     this.days.set(key, { date: v.date, weekday: v.weekday, currentVersionId: v.id, status: v.status, updatedAt: v.createdAt, label: v.label });
     return clean(v);
+  }
+  async deleteDay(yearId: string, date: string) {
+    this.check();
+    this.versions.delete(`${yearId}/${date}`);
+    this.days.delete(`${yearId}/${date}`);
   }
 }

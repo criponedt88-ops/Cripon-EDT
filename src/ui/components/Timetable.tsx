@@ -27,6 +27,10 @@ export interface TimetableProps {
   onSwapRanges?: (moves: SwapMove[]) => void;
   /** Double-clic sur un en-tête : renommer la colonne */
   onRenameColumn?: (colId: string, header: string) => void;
+  /** Colonnes masquées (ex. absents) */
+  hiddenCols?: Set<string>;
+  /** Case vide sélectionnée (mise en évidence de son horaire) */
+  emptySel?: { col: string; rowId: string } | null;
 }
 
 /** Plage horaire sélectionnée dans une colonne. */
@@ -119,7 +123,7 @@ export function layout(plan: Plan): { rows: GridRow[]; slots: Map<string, Map<nu
 export function Timetable(props: TimetableProps) {
   const { plan } = props;
   const { rows, slots } = useMemo(() => layout(plan), [plan]);
-  const columns = plan.columns.filter((c) => !(props.hideAPourvoir && c.id === APOURVOIR_COL));
+  const columns = plan.columns.filter((c) => !(props.hideAPourvoir && c.id === APOURVOIR_COL) && !props.hiddenCols?.has(c.id));
   // cellules horaires fusionnées (labelGroup)
   const labelSpan = useMemo(() => {
     const spans = new Map<number, number>();
@@ -147,10 +151,10 @@ export function Timetable(props: TimetableProps) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressClick = useRef(false);
-  const [editing, setEditing] = useState<{ col: string; value: string } | null>(null);
+  const [editing, setEditing] = useState<{ col: string; value: string; replace?: boolean } | null>(null);
   const [, setTick] = useState(0);
 
-  const movable = (colId: string) => colId !== APOURVOIR_COL && plan.columns.some((c) => c.id === colId);
+  const movable = (colId: string) => columns.some((c) => c.id === colId);
   const rangeOfRows = (col: string, a: number, b: number): TimeRange => ({ col, start: rows[Math.min(a, b)].start, end: rows[Math.max(a, b)].end });
   const rowsOf = (r: TimeRange): [number, number] => {
     const a = rows.findIndex((x) => x.end > r.start);
@@ -294,6 +298,28 @@ export function Timetable(props: TimetableProps) {
   };
 
   const dragging = drag?.mode === 'drag' && drag.moving;
+
+  // horaires de la sélection : surlignés dans la colonne de gauche
+  const selRows = new Set<number>();
+  const markRows = (r: TimeRange | null) => {
+    if (!r) return;
+    const [a, b] = rowsOf(r);
+    if (a < 0) return;
+    for (let i = a; i <= b; i++) selRows.add(i);
+  };
+  const selCell = props.selectedId ? plan.cells.find((x) => x.id === props.selectedId) : undefined;
+  if (selCell) markRows({ col: selCell.col, start: selCell.start, end: selCell.end });
+  ranges.forEach(markRows);
+  if (dragging) drag.items.forEach(markRows);
+  if (props.emptySel) {
+    const i = rows.findIndex((r) => r.id === props.emptySel!.rowId);
+    if (i >= 0) selRows.add(i);
+  }
+  const timeSelected = (ri: number) => {
+    const n = labelSpan.get(ri) ?? 1;
+    for (let i = ri; i < ri + Math.max(1, n); i++) if (selRows.has(i)) return true;
+    return false;
+  };
   const fmtR = (r: TimeRange) => `${r.start}-${r.end}`;
 
   const commitRename = () => {
@@ -306,7 +332,19 @@ export function Timetable(props: TimetableProps) {
   return (
     <div className={`tt-wrap ${dragging ? 'dragging' : ''}`} data-testid="timetable" ref={wrapRef} style={{ position: 'relative' }}>
       {props.title && <div className="tt-title">{props.title}</div>}
-      <table className={`tt ${dnd ? 'dnd' : ''}`} ref={tableRef} onMouseDown={onMouseDown} onAuxClick={(e) => e.button === 1 && e.preventDefault()}>
+      <table
+        className={`tt ${dnd ? 'dnd' : ''}`}
+        ref={tableRef}
+        onMouseDown={onMouseDown}
+        onAuxClick={(e) => e.button === 1 && e.preventDefault()}
+        style={{ '--tt-fs': `${columns.length >= 9 ? 10.5 : columns.length >= 7 ? 11.5 : 12.5}px` } as React.CSSProperties}
+      >
+        <colgroup>
+          <col className="time-col" />
+          {columns.map((c) => (
+            <col key={c.id} />
+          ))}
+        </colgroup>
         <thead>
           <tr>
             <th className="time">Horaires</th>
@@ -326,7 +364,8 @@ export function Timetable(props: TimetableProps) {
                       autoFocus
                       className="th-edit"
                       value={editing.value}
-                      aria-label="Nom de la colonne"
+                      placeholder={editing.replace ? 'Nom du remplaçant' : undefined}
+                      aria-label={editing.replace ? 'Nom du remplaçant' : 'Nom de la colonne'}
                       data-testid="rename-column"
                       onChange={(e) => setEditing({ col: c.id, value: e.target.value })}
                       onBlur={commitRename}
@@ -339,6 +378,21 @@ export function Timetable(props: TimetableProps) {
                     c.header || (c.kind === 'cpe' ? 'CPE' : '')
                   )}
                   {abs && <div className="absent-tag">{abs}</div>}
+                  {abs === 'absent(e)' && renamable && editing?.col !== c.id && (
+                    <button
+                      className="replace-btn noprint"
+                      data-testid="replace-column"
+                      title="Indiquer le nom du remplaçant : ses créneaux seront assurés"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing({ col: c.id, value: '', replace: true });
+                      }}
+                    >
+                      Remplacer
+                    </button>
+                  )}
                 </th>
               );
             })}
@@ -348,7 +402,7 @@ export function Timetable(props: TimetableProps) {
           {rows.map((row, ri) => (
             <tr key={row.id} style={{ height: Math.max(18, Math.min(60, (row.end - row.start) * 1.1)) }}>
               {labelSpan.get(ri) !== 0 && (
-                <td className="time" rowSpan={labelSpan.get(ri) ?? 1} title={row.note ?? (row.proposed ? 'Transition proposée à confirmer' : undefined)}>
+                <td className={`time ${timeSelected(ri) ? 'time-sel' : ''}`} rowSpan={labelSpan.get(ri) ?? 1} title={row.note ?? (row.proposed ? 'Transition proposée à confirmer' : undefined)}>
                   {row.label}
                   {row.proposed && <span className="muted"> *</span>}
                 </td>
@@ -360,7 +414,7 @@ export function Timetable(props: TimetableProps) {
                   return (
                     <td
                       key={col.id}
-                      className={`cell ${col.id === APOURVOIR_COL ? 'col-apourvoir' : ''} ${props.onEmptyClick && !props.readOnly ? 'clickable' : ''}`}
+                      className={`cell ${col.id === APOURVOIR_COL ? 'col-apourvoir' : ''} ${props.onEmptyClick && !props.readOnly ? 'clickable' : ''} ${props.emptySel?.col === col.id && props.emptySel.rowId === row.id ? 'selected' : ''}`}
                       onClick={clickGuard(() => !props.readOnly && props.onEmptyClick?.(col.id, row))}
                     />
                   );
@@ -376,7 +430,7 @@ export function Timetable(props: TimetableProps) {
                 if (props.uncovered?.has(c.id)) classes.push('uncovered');
                 if (props.selectedId === c.id) classes.push('selected');
                 if (!props.readOnly && (props.onCellClick || props.onCellDoubleClick)) classes.push('clickable');
-                if (dnd && !c.dark && col.id !== APOURVOIR_COL) classes.push('draggable');
+                if (dnd && !c.dark) classes.push('draggable');
                 return (
                   <td
                     key={col.id}

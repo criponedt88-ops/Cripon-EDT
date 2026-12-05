@@ -55,8 +55,6 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
         if (!next) return setErr('Aucune case contiguë en dessous.');
         return apply((p) => E.mergeCells(p, id, next.id), 'Fusionner');
       }
-      case 'move':
-        return apply((p) => E.moveCell(p, id, a.toCol), 'Déplacer');
       case 'paste':
         return clip && apply((p) => E.pasteInto(p, id, clip), 'Coller');
       case 'delete':
