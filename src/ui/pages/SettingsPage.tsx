@@ -1,5 +1,6 @@
 /** Paramètres : année scolaire, personnes, modèles (import Word), règles et arbitrages, sauvegarde, diagnostic. */
 import { useEffect, useState } from 'react';
+import * as E from '../../domain/edit';
 import { ROLES, ROLE_CODES, type RoleCode } from '../../domain/roles';
 import { slug } from '../../domain/text';
 import { WEEKDAYS, WEEKDAY_LABEL, fmtRange, parseRange, type Weekday } from '../../domain/time';
@@ -127,7 +128,7 @@ function PeopleTab() {
   const app = useApp();
   const [list, setList] = useState<Person[]>(() => JSON.parse(JSON.stringify(app.people)));
   const [dirty, setDirty] = useState(false);
-  const [newName, setNewName] = useState('');
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     setList(JSON.parse(JSON.stringify(app.people)));
     setDirty(false);
@@ -147,14 +148,35 @@ function PeopleTab() {
       return { ...x, hours: { ...x.hours, [wd]: next } };
     });
 
-  const add = () => {
-    const name = newName.trim();
-    if (!name) return;
+  /** Nouvelle personne : fiche + horaires enregistrés tout de suite, colonne ajoutée aux plannings de base. */
+  const add = async (v: NewPerson) => {
+    const name = v.name.trim();
     let id = slug(name) || 'aed';
-    while (list.some((p) => p.id === id)) id += '_';
-    setList((l) => [...l, { id, name, aliases: [], kind: 'aed', active: true, hours: {} }]);
-    setNewName('');
-    setDirty(true);
+    const taken = new Set([...list, ...app.people].map((p) => p.id));
+    while (taken.has(id)) id += '_';
+    const hours: Person['hours'] = {};
+    for (const wd of WEEKDAYS) hours[wd] = v.days[wd] ? { start: v.days[wd]!.start, end: v.days[wd]!.end } : null;
+    const person: Person = { id, name, aliases: [], kind: 'aed', active: true, hours };
+    try {
+      await app.repo.savePeople(app.yearId, [...list, person]);
+      const added: string[] = [];
+      if (v.addColumns) {
+        for (const wd of WEEKDAYS) {
+          const t = app.templates[wd];
+          const h = v.days[wd];
+          if (!t || !h) continue;
+          const plan = E.addPersonColumn(t.template.plan, person, h);
+          if (plan === t.template.plan) continue;
+          await app.repo.saveTemplate(app.yearId, { ...t.template, plan });
+          added.push(WEEKDAY_LABEL[wd].toLowerCase());
+        }
+      }
+      setAdding(false);
+      await app.reload();
+      app.notify(`${name} ajouté(e).${added.length ? ` Colonne ajoutée au planning de base : ${added.join(', ')}.` : ''}`);
+    } catch (e) {
+      app.notify((e as Error).message, 'error');
+    }
   };
   const remove = async (p: Person) => {
     if (!confirm(`Supprimer la fiche ${p.name} ? Les journées déjà enregistrées ne sont pas modifiées.`)) return;
@@ -264,14 +286,98 @@ function PeopleTab() {
         <div className="issue warning">Horaires de la CPE incomplets : ils ne figurent pas dans les Word et doivent être saisis ici.</div>
       )}
       <div className="row">
-        <input placeholder="Nom de la nouvelle personne" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        <button onClick={add}>Ajouter</button>
+        <button className="primary" onClick={() => setAdding(true)} data-testid="add-person">
+          + Ajouter une personne
+        </button>
         <span className="spacer" />
         <button className="primary" disabled={!dirty} onClick={save} data-testid="people-save">
           Enregistrer
         </button>
       </div>
+      {adding && <AddPersonDialog hasTemplates={WEEKDAYS.some((wd) => !!app.templates[wd])} onClose={() => setAdding(false)} onAdd={add} />}
     </div>
+  );
+}
+
+interface NewPerson {
+  name: string;
+  days: Partial<Record<Weekday, { start: number; end: number } | null>>;
+  addColumns: boolean;
+}
+
+function AddPersonDialog(props: { hasTemplates: boolean; onClose: () => void; onAdd: (v: NewPerson) => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [days, setDays] = useState<NewPerson['days']>(() => Object.fromEntries(WEEKDAYS.map((wd) => [wd, { start: 8 * 60, end: 17 * 60 }])));
+  const [addColumns, setAddColumns] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const bad = WEEKDAYS.some((wd) => {
+    const d = days[wd];
+    return d && !(d.end > d.start);
+  });
+  const none = WEEKDAYS.every((wd) => !days[wd]);
+  const setDay = (wd: Weekday, v: { start: number; end: number } | null) => setDays((d) => ({ ...d, [wd]: v }));
+  const submit = async () => {
+    setBusy(true);
+    await props.onAdd({ name, days, addColumns: addColumns && props.hasTemplates });
+    setBusy(false);
+  };
+  return (
+    <Dialog
+      title="Ajouter une personne"
+      onClose={props.onClose}
+      testId="add-person-dialog"
+      footer={
+        <>
+          <button onClick={props.onClose}>Annuler</button>
+          <button className="primary" disabled={!name.trim() || bad || busy} onClick={submit} data-testid="confirm-add-person">
+            Ajouter
+          </button>
+        </>
+      }
+    >
+      <div className="col">
+        <label className="col">
+          Nom
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="ex. Prénom" data-testid="new-person-name" onKeyDown={(e) => e.key === 'Enter' && name.trim() && !bad && submit()} />
+        </label>
+        <table className="simple">
+          <thead>
+            <tr>
+              <th>Jour</th>
+              <th>Travaille</th>
+              <th>Début</th>
+              <th>Fin</th>
+            </tr>
+          </thead>
+          <tbody>
+            {WEEKDAYS.map((wd) => {
+              const d = days[wd];
+              return (
+                <tr key={wd}>
+                  <td>{WEEKDAY_LABEL[wd]}</td>
+                  <td>
+                    <input type="checkbox" checked={!!d} onChange={(e) => setDay(wd, e.target.checked ? { start: 8 * 60, end: 17 * 60 } : null)} aria-label={`Travaille le ${WEEKDAY_LABEL[wd].toLowerCase()}`} data-testid={`new-${wd}-works`} />
+                  </td>
+                  <td>{d && <TimeInput value={d.start} onChange={(v) => v !== null && setDay(wd, { ...d, start: v })} label={`${WEEKDAY_LABEL[wd]} début`} testId={`new-${wd}-start`} />}</td>
+                  <td>{d && <TimeInput value={d.end} onChange={(v) => v !== null && setDay(wd, { ...d, end: v })} label={`${WEEKDAY_LABEL[wd]} fin`} testId={`new-${wd}-end`} />}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {bad && <div className="issue error">Pour chaque jour travaillé, la fin doit être après le début.</div>}
+        {props.hasTemplates && (
+          <label className="row">
+            <input type="checkbox" checked={addColumns} onChange={(e) => setAddColumns(e.target.checked)} data-testid="new-person-columns" />
+            Ajouter sa colonne aux plannings de base des jours travaillés (grisée en dehors de ses horaires)
+          </label>
+        )}
+        {none && <div className="issue warning">Aucun jour travaillé : la personne n’apparaîtra dans aucun planning.</div>}
+        <p className="muted" style={{ fontSize: 12 }}>
+          Les journées déjà enregistrées ne sont pas modifiées ; utiliser « Nouveau » sous le jour pour repartir du planning de base.
+        </p>
+      </div>
+    </Dialog>
   );
 }
 

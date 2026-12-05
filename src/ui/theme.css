@@ -107,6 +107,7 @@ table.tt td.cell.dark { background: var(--hs); }
 table.tt td.cell.pending { box-shadow: inset 0 0 0 2px var(--amber); }
 table.tt td.cell.flag { background: rgba(224, 108, 108, 0.12); }
 table.tt td.cell.deficit { background: var(--deficit); color: var(--deficit-text); }
+table.tt thead th.col-apourvoir { color: #ff5a5a; }
 table.tt td.cell.filler { font-style: italic; }
 table.tt td.cell.uncovered { background: var(--deficit) !important; color: var(--deficit-text); box-shadow: inset 0 0 0 2px #e06c6c; }
 table.tt td.cell.uncovered .run-hl { color: #111; }
@@ -195,7 +196,10 @@ table.simple input, table.simple select { max-width: 100%; }
   .replace-btn, .hide-col-btn, .hidden-cols { display: none !important; }
   table.tt td.cell.dark { background: #262626 !important; }
   table.tt td.cell.pending { box-shadow: none; }
-  table.tt td.cell.deficit, table.tt td.cell.uncovered { background: #fde8e8 !important; }
+  table.tt td.cell.deficit, table.tt td.cell.uncovered { background: #fde8e8 !important; color: #000 !important; }
+  table.tt thead th.col-apourvoir { color: #d00000 !important; }
+  table.tt thead th .absent-tag { color: #b00000; }
+  .preview-overlay { display: none !important; }
   table.tt td.cell.moved, table.tt td.cell.uncovered { box-shadow: none; }
   .range-sel, .drag-src, .drop-target { display: none; }
   .cell-tools, .lock { display: none; }
@@ -224,3 +228,20 @@ table.simple input, table.simple select { max-width: 100%; }
 .print-mode table.tt td.time { font-size: 8pt; }
 .print-mode .tt-title { font-size: 14px; padding: 2px; }
 .daycol .badge { white-space: nowrap; }
+/* aperçu avant impression : feuille A4 blanche, même rendu que l'impression */
+.preview-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(20, 22, 26, 0.96); display: flex; flex-direction: column; }
+.preview-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--grid); background: var(--panel); }
+.preview-stage { flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 16px 24px; }
+.preview-sheet { box-sizing: border-box; background: #fff; color: #000; overflow: hidden; transform-origin: top left; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); }
+.print-sheet .tt-wrap { overflow: visible; max-height: none; border: none; border-radius: 0; background: #fff; }
+.print-sheet table.tt th, .print-sheet table.tt td { border: 1px solid #000 !important; color: #000; background: #fff; position: static !important; font-size: 8.5pt; padding: 1px 3px; }
+.print-sheet table.tt thead th, .print-sheet table.tt td.time { background: #eee !important; color: #000 !important; }
+.print-sheet table.tt td.time { font-size: 8pt; }
+.print-sheet table.tt td.cell.dark { background: #262626 !important; }
+.print-sheet table.tt td.cell.pending, .print-sheet table.tt td.cell.moved, .print-sheet table.tt td.cell.uncovered { box-shadow: none; }
+.print-sheet table.tt td.cell.deficit, .print-sheet table.tt td.cell.uncovered { background: #fde8e8 !important; color: #000 !important; }
+.print-sheet table.tt thead th.col-apourvoir { color: #d00000 !important; }
+.print-sheet table.tt thead th .absent-tag { color: #b00000; }
+.print-sheet .tt-title { color: #000; font-size: 14px; padding: 2px; }
+.print-sheet .notes { color: #000; }
+.print-sheet .cell-tools, .print-sheet .lock, .print-sheet .replace-btn, .print-sheet .hide-col-btn { display: none; }

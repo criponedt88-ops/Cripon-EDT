@@ -9,6 +9,7 @@ import { APOURVOIR_COL } from '../../solver/assemble';
 import { CellEditor, type EditAction } from '../components/CellEditor';
 import { ConstraintsDialog, describeEvent, type ConstraintsValue } from '../components/ConstraintsDialog';
 import { Legend, Timetable, type SwapMove, type TimeRange } from '../components/Timetable';
+import { fitToPage, PrintPreview, unfit } from '../components/PrintPreview';
 import { Dialog } from '../components/widgets';
 import { go } from '../router';
 import { useApp } from '../state';
@@ -37,6 +38,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   const [clipboard, setClipboard] = useState<Para[] | null>(null);
   const [saveDlg, setSaveDlg] = useState<{ label: string } | null>(null);
   const [printDlg, setPrintDlg] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [printing, setPrinting] = useState(false);
   /** Colonnes d'absents masquées une à une (bouton « − ») */
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -88,9 +90,11 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   /** Colonnes des personnes absentes toute la journée */
   const fullAbsent = useMemo(() => new Set([...absentCols].filter(([, l]) => l === 'absent(e)').map(([id]) => id)), [absentCols]);
   // seules les colonnes encore absentes restent masquées (un remplaçant fait réapparaître la colonne)
-  const hiddenAbsents = useMemo(() => new Set([...hidden].filter((id) => fullAbsent.has(id))), [hidden, fullAbsent]);
-  const allHidden = fullAbsent.size > 0 && hiddenAbsents.size === fullAbsent.size;
-  const hiddenCols = printing ? fullAbsent : hiddenAbsents.size ? hiddenAbsents : undefined;
+  const hiddenAbsents = useMemo(() => new Set([...hidden].filter((id) => absentCols.has(id))), [hidden, absentCols]);
+  const allHidden = fullAbsent.size > 0 && [...fullAbsent].every((id) => hiddenAbsents.has(id));
+  /** À l'impression : absents toute la journée et colonnes masquées à la main */
+  const printHidden = useMemo(() => new Set([...fullAbsent, ...hiddenAbsents]), [fullAbsent, hiddenAbsents]);
+  const hiddenCols = printing ? printHidden : hiddenAbsents.size ? hiddenAbsents : undefined;
   const showColumn = (id: string) => setHidden((h) => new Set([...h].filter((x) => x !== id)));
   const hasAPourvoir = !!plan?.columns.some((c) => c.id === APOURVOIR_COL);
   const visibleCount = (plan?.columns.length ?? 0) - (hiddenCols?.size ?? 0);
@@ -289,6 +293,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
       unfit(gridRef.current);
     };
   }, []);
+  const closePreview = useCallback(() => setPreview(false), []);
   const doPrint = () => {
     setPrintDlg(false);
     setTimeout(() => window.print(), 50);
@@ -380,13 +385,16 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
           À pourvoir
         </button>
         {fullAbsent.size > 0 && (
-          <button className={allHidden ? 'active' : undefined} onClick={() => setHidden(allHidden ? new Set() : new Set(fullAbsent))} aria-pressed={allHidden} data-testid="hide-absents">
+          <button className={allHidden ? 'active' : undefined} onClick={() => setHidden((h) => (allHidden ? new Set([...h].filter((id) => !fullAbsent.has(id))) : new Set([...h, ...fullAbsent])))} aria-pressed={allHidden} data-testid="hide-absents">
             {allHidden ? 'Afficher les absents' : 'Masquer les absents'}
           </button>
         )}
         <span className="sep" />
         <button className="primary" onClick={() => setSaveDlg({ label: '' })} data-testid="save">
           Sauvegarder
+        </button>
+        <button onClick={() => setPreview(true)} data-testid="open-preview" title="Voir la page telle qu’elle sera imprimée">
+          Aperçu
         </button>
         <button onClick={() => setPrintDlg(true)} data-testid="print">
           Imprimer
@@ -522,6 +530,21 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
         </Dialog>
       )}
 
+      {preview && (
+        <PrintPreview
+          plan={plan}
+          title={title}
+          absentCols={absentCols}
+          hiddenCols={printHidden}
+          uncovered={uncovered}
+          onClose={closePreview}
+          onPrint={() => {
+            setPreview(false);
+            setTimeout(() => window.print(), 50);
+          }}
+        />
+      )}
+
       {printDlg && (
         <Dialog
           title="Imprimer"
@@ -544,56 +567,6 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
       )}
     </div>
   );
-}
-
-// ---- ajustement à une page A4 (marges 8 mm) : orientation et échelle calculées sur la mise en page d'impression
-const MM = 96 / 25.4;
-const PAGES = [
-  { size: 'A4 portrait', w: (210 - 16) * MM, h: (297 - 16) * MM },
-  { size: 'A4 landscape', w: (297 - 16) * MM, h: (210 - 16) * MM },
-];
-
-function fitToPage(host: HTMLElement | null): void {
-  const wrap = host?.querySelector<HTMLElement>('.tt-wrap');
-  if (!wrap) return;
-  const measure = (w: number) => {
-    wrap.style.width = `${w}px`;
-    return { h: wrap.scrollHeight, w: wrap.scrollWidth };
-  };
-  let best = { page: PAGES[0], scale: 0 };
-  for (const page of PAGES) {
-    const m = measure(page.w);
-    const scale = Math.min(1, (page.h - 4) / m.h, page.w / m.w);
-    if (scale > best.scale + 0.02) best = { page, scale };
-  }
-  // la grille est élargie à l'échelle réduite pour occuper toute la largeur de la page
-  let scale = best.scale;
-  for (let i = 0; i < 3 && scale < 1; i++) {
-    const m = measure(best.page.w / scale);
-    scale = Math.min(scale, (best.page.h - 4) / m.h);
-  }
-  wrap.style.width = `${best.page.w / scale}px`;
-  wrap.style.zoom = String(Math.floor(scale * 1000) / 1000);
-  let st = document.getElementById('print-page-style');
-  if (!st) {
-    st = document.createElement('style');
-    st.id = 'print-page-style';
-    document.head.appendChild(st);
-  }
-  st.textContent = `@page { size: ${best.page.size}; margin: 8mm; }`;
-  wrap.dataset.printScale = wrap.style.zoom;
-  wrap.dataset.printPage = best.page.size;
-}
-
-function unfit(host: HTMLElement | null): void {
-  const wrap = host?.querySelector<HTMLElement>('.tt-wrap');
-  if (wrap) {
-    wrap.style.width = '';
-    wrap.style.zoom = '';
-    delete wrap.dataset.printScale;
-    delete wrap.dataset.printPage;
-  }
-  document.getElementById('print-page-style')?.remove();
 }
 
 /** Personnes de la version (figées) complétées par les nouvelles fiches éventuelles. */

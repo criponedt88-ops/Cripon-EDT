@@ -197,12 +197,34 @@ test('paramètres : import Word fictif, diagnostic du solveur', async ({ page })
   await expect(page.getByText('Modèle du jeudi enregistré.')).toBeVisible();
   await expect(page.getByTestId('tpl-jeudi')).toContainText('jeudi.fictif.docx');
 
-  // la nouvelle personne existe ; l'ancien modèle reste restaurable
+  // l'ancien modèle reste restaurable
   await page.getByTestId('tpl-jeudi').getByRole('button', { name: 'Versions' }).click();
   await expect(page.getByRole('button', { name: 'Restaurer' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto('./#/parametres/personnes');
   await expect(page.getByTestId('people-tab').locator('input[aria-label="Nom"][value="Alex"]')).toBeVisible();
+
+  // ajouter une personne avec ses horaires : fiche enregistrée, colonne ajoutée au planning de base
+  await page.getByTestId('add-person').click();
+  const add = page.getByTestId('add-person-dialog');
+  await expect(page.getByTestId('confirm-add-person')).toBeDisabled();
+  await page.getByTestId('new-person-name').fill('Dominique');
+  await page.getByTestId('new-mercredi-works').uncheck();
+  await page.getByTestId('new-lundi-start').fill('9h00');
+  await page.getByTestId('new-lundi-end').fill('12h00');
+  await page.getByTestId('new-lundi-end').press('Tab');
+  await page.getByTestId('confirm-add-person').click();
+  await expect(add).toHaveCount(0);
+  await expect(page.getByText(/Dominique ajouté\(e\)\. Colonne ajoutée au planning de base : lundi, mardi, jeudi, vendredi\./)).toBeVisible();
+  await expect(page.getByTestId('people-tab').locator('input[aria-label="Nom"][value="Dominique"]')).toBeVisible();
+  await expect(page.getByTestId('people-tab').getByLabel('Dominique lundi début')).toHaveValue('9h00');
+  await page.goto('./#/');
+  await page.getByTestId('day-lundi').click();
+  await page.getByTestId('apply-constraints').click();
+  const col = page.getByTestId('timetable').locator('thead th', { hasText: /^DOMINIQUE$/ });
+  await expect(col).toBeVisible();
+  // grisée en dehors de 9h00-12h00
+  expect(await page.getByTestId('timetable').locator('td.cell.dark').count()).toBeGreaterThan(1);
 
   // plus d'onglet « Règles et arbitrages »
   await expect(page.getByRole('link', { name: /Règles/ })).toHaveCount(0);
@@ -252,7 +274,10 @@ test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absen
   await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
   expect(await fits()).toBe(true);
   await dragTo(page, await point(page, /^MORGAN/, '7h40'), await point(page, /^À POURVOIR$/, '7h40'));
-  await expect(tt.locator('td.col-apourvoir', { hasText: 'Permanence' })).toHaveCount(1);
+  const apv = tt.locator('td.col-apourvoir', { hasText: 'Permanence' });
+  await expect(apv).toHaveCount(1);
+  await expect(apv).not.toHaveClass(/deficit|uncovered/); // comme pour une personne : pas en rouge
+  await expect(tt.locator('thead th.col-apourvoir')).toHaveCSS('color', 'rgb(255, 90, 90)'); // titre en rouge
   await page.getByTestId('toggle-apourvoir').click(); // confirmation acceptée
   await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toHaveCount(0);
   await page.keyboard.press('Control+z');
@@ -286,9 +311,30 @@ test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absen
   expect(scale).toBeLessThanOrEqual(1);
   expect(await wrap.getAttribute('data-print-page')).toMatch(/^A4 (portrait|landscape)$/);
   expect(await page.locator('#print-page-style').textContent()).toContain('@page');
+  // la colonne « À pourvoir » est imprimée, texte noir lisible, titre rouge
+  await page.emulateMedia({ media: 'print' });
+  await expect(apv).toBeVisible();
+  await expect(apv).toHaveCSS('color', 'rgb(0, 0, 0)');
+  await expect(tt.locator('thead th.col-apourvoir')).toHaveCSS('color', 'rgb(208, 0, 0)');
+  await page.emulateMedia({ media: 'screen' });
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await expect(tt.locator('thead th.col-absent')).toHaveCount(1);
   await expect(page.locator('#print-page-style')).toHaveCount(0);
+
+  // aperçu avant impression : feuille A4 en grand, absents masqués, « À pourvoir » présent
+  await page.getByTestId('open-preview').click();
+  const pv = page.getByTestId('print-preview');
+  await expect(pv).toBeVisible();
+  await expect(page.getByTestId('preview-info')).toHaveText(/^A4 (portrait|paysage) · échelle \d+ %$/);
+  await expect(pv.locator('thead th.col-absent')).toHaveCount(0);
+  await expect(pv.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
+  await expect(pv.locator('td', { hasText: /^Permanence$/ }).first()).toBeVisible();
+  const sheet = (await pv.locator('.preview-sheet').boundingBox())!;
+  expect(sheet.height).toBeGreaterThan(600); // en grand
+  await page.keyboard.press('Delete'); // sans effet sous l'aperçu
+  await page.getByTestId('preview-close').click();
+  await expect(pv).toHaveCount(0);
+  await expect(tt.locator('thead th', { hasText: 'À POURVOIR' })).toBeVisible();
 
   // réinitialiser : retour au planning de base, contraintes conservées
   await page.getByTestId('reset').click();

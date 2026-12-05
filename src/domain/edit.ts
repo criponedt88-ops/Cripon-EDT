@@ -230,6 +230,29 @@ export function addAPourvoir(plan: Plan): Plan {
   return p;
 }
 
+/**
+ * Ajoute au planning (de base) la colonne d'une nouvelle personne, avant la CPE et « À pourvoir ».
+ * En dehors de ses horaires, la colonne est grisée (hors service).
+ */
+export function addPersonColumn(plan: Plan, person: { id: string; name: string }, hours: { start: Minute; end: Minute }): Plan {
+  const colId = `col_${person.id}`;
+  if (plan.columns.some((c) => c.id === colId || c.personId === person.id)) return plan;
+  if (hours.end <= hours.start) throw new EditError('Horaires invalides : la fin doit suivre le début.');
+  const p = clonePlan(plan);
+  const at = p.columns.findIndex((c) => c.kind === 'cpe' || c.id === APOURVOIR_COL);
+  const col = { id: colId, header: person.name.trim().toUpperCase(), kind: 'aed' as const, personId: person.id };
+  if (at < 0) p.columns.push(col);
+  else p.columns.splice(at, 0, col);
+  if (p.rows.length) {
+    const t0 = Math.min(...p.rows.map((r) => r.start));
+    const t1 = Math.max(...p.rows.map((r) => r.end));
+    const dark = (start: Minute, end: Minute): GridCell => ({ id: uid('c'), col: colId, start, end, paras: [], dark: true, origin: 'reference' });
+    if (hours.start > t0) p.cells.push(dark(t0, Math.min(hours.start, t1)));
+    if (hours.end < t1) p.cells.push(dark(Math.max(hours.end, t0), t1));
+  }
+  return finalize(p);
+}
+
 /** Retire une colonne et toutes ses cases. */
 export function removeColumn(plan: Plan, colId: string): Plan {
   if (!plan.columns.some((c) => c.id === colId)) return plan;

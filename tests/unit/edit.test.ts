@@ -238,3 +238,20 @@ describe('colonne « À pourvoir »', () => {
     expect(p0.columns.some((c) => c.id === 'col_apourvoir')).toBe(false); // pas d'effet de bord
   });
 });
+
+describe('nouvelle personne dans le planning de base', () => {
+  it('ajoute sa colonne avant la CPE, grisée en dehors de ses horaires', () => {
+    const p0 = base();
+    const p1 = E.addPersonColumn(p0, { id: 'dominique', name: 'Dominique' }, { start: 9 * 60, end: 12 * 60 });
+    const i = p1.columns.findIndex((c) => c.id === 'col_dominique');
+    expect(p1.columns[i]).toMatchObject({ header: 'DOMINIQUE', kind: 'aed', personId: 'dominique' });
+    expect(p1.columns[i + 1].kind).toBe('cpe');
+    const cells = p1.cells.filter((c) => c.col === 'col_dominique');
+    expect(cells.every((c) => c.dark)).toBe(true);
+    expect(cells.some((c) => c.end === 9 * 60)).toBe(true);
+    expect(cells.some((c) => c.start === 12 * 60)).toBe(true);
+    expect(p1.rows.some((r) => r.start === 9 * 60) && p1.rows.some((r) => r.start === 12 * 60)).toBe(true);
+    expect(E.addPersonColumn(p1, { id: 'dominique', name: 'Dominique' }, { start: 9 * 60, end: 12 * 60 })).toBe(p1);
+    expect(() => E.addPersonColumn(p0, { id: 'x', name: 'X' }, { start: 600, end: 500 })).toThrow();
+  });
+});

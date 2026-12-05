@@ -395,7 +395,7 @@ export function Timetable(props: TimetableProps) {
                       Remplacer
                     </button>
                   )}
-                  {abs === 'absent(e)' && props.onHideColumn && editing?.col !== c.id && (
+                  {abs && props.onHideColumn && editing?.col !== c.id && (
                     <button
                       className="hide-col-btn noprint"
                       data-testid="hide-column"
@@ -443,7 +443,7 @@ export function Timetable(props: TimetableProps) {
                 if (c.pending) classes.push('pending');
                 if (c.origin === 'filler') classes.push('filler');
                 if (c.origin === 'manual') classes.push('moved');
-                if (col.id === APOURVOIR_COL) classes.push('deficit', 'col-apourvoir');
+                if (col.id === APOURVOIR_COL) classes.push('col-apourvoir');
                 if (props.flagged?.has(c.id)) classes.push('flag');
                 if (props.uncovered?.has(c.id)) classes.push('uncovered');
                 if (props.selectedId === c.id) classes.push('selected');
@@ -460,7 +460,6 @@ export function Timetable(props: TimetableProps) {
                     onDoubleClick={() => !props.readOnly && props.onCellDoubleClick?.(c)}
                   >
                     {c.locked && <span className="lock" aria-label="verrouillée">🔒</span>}
-                    {col.id === APOURVOIR_COL && <span aria-hidden>⚠ </span>}
                     <RunsView paras={c.paras} />
                     {c.pending && !props.readOnly && props.onValidate && (
                       <span className="cell-tools">

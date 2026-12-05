@@ -36,7 +36,7 @@ planning de la journée et l'imprime.
 | Contraintes du jour | Tableau du personnel : absent(e), arrivée, départ ; CPE absente ; identité de la colonne commune du mercredi. **Appliquer les contraintes** met en évidence les créneaux non assurés. |
 | Édition | **Éditeur manuel par glisser-déposer**, sans changement automatique : faire glisser une case vers une autre personne intervertit les créneaux des deux personnes sur les mêmes horaires ; **molette maintenue** pour sélectionner une partie d'un créneau ; **Maj** pour sélectionner plusieurs blocs ; **Suppr** pour vider la sélection ; **double-clic sur un en-tête** pour renommer une colonne, bouton **Remplacer** sous le nom d'un absent ; horaires de la sélection surlignés en bleu ; colonne **« À pourvoir »** à la demande ; **Masquer les absents** ; boîte à outils repliable, postes appliqués d'un clic ; toutes les colonnes tiennent dans la largeur de l'écran ; **Réinitialiser** (retour au planning de base). Aussi : texte, horaires, scinder, fusionner, copier / coller, vider, ajouter ; annuler / rétablir (Ctrl+Z / Ctrl+Y). |
 | Sauvegarde | **Un planning par journée** : chaque enregistrement écrase le précédent (brouillon ou validé). Bouton **Nouveau** sous chaque jour de l'accueil pour repartir du planning de base. Historique : consultation, ouverture, suppression (corbeille rouge). |
-| Impression | Sur **une seule page A4** (orientation et échelle calculées automatiquement), fond blanc, **couleurs des postes** conservées, personnes absentes toute la journée masquées. |
+| Impression | **Aperçu** en grand avant impression. Sur **une seule page A4** (orientation et échelle calculées automatiquement), fond blanc, **couleurs des postes** conservées, personnes absentes toute la journée masquées. |
 | Paramètres | Années scolaires, personnes (horaires par jour, alias, postes interdits), modèles, sauvegarde JSON, diagnostic du solveur. |
 
 ---
@@ -81,6 +81,7 @@ deux valeurs sont identiques.
    - les **bornes proposées** (p. ex. jeudi 12h15 « fermeture ») à confirmer ;
    - l'aperçu.
 3. **Horaires de la CPE** : ils ne figurent pas dans les Word. Les saisir dans l'assistant ou dans **Paramètres → Personnes**.
+   Pour une nouvelle personne : **Paramètres → Personnes → + Ajouter une personne** : nom, jours travaillés et horaires ; sa colonne est ajoutée aux plannings de base de ses jours (grisée en dehors de ses horaires).
 
 ---
 
@@ -93,10 +94,10 @@ deux valeurs sont identiques.
 5. **Sélection multiple** : maintenir **Maj** et cliquer plusieurs cases (Maj + clic sur un bloc déjà sélectionné le retire) ; **Maj + molette** ajoute une plage à la sélection. Les blocs sélectionnés se glissent ensemble vers une même personne (chacun garde ses horaires ; refusé si deux blocs tombent aux mêmes heures).
 6. **Touche Suppr** (ou Retour arrière sur Mac) : vide le ou les blocs sélectionnés, ou la case cliquée. Les cases sombres (hors service) ne sont jamais effacées. Ctrl+Z annule.
 7. **Remplacer un absent** : bouton **Remplacer** sous le nom de la personne absente toute la journée, saisir le nom du remplaçant, Entrée : ses créneaux ne sont plus considérés comme non assurés. Double-cliquer sur n'importe quel en-tête pour le renommer.
-8. **À pourvoir** : ajoute à droite une colonne « À POURVOIR » où déposer les créneaux à attribuer plus tard (cliquer à nouveau pour la retirer). Le petit bouton rond **« − »** dans l'en-tête d'une personne absente toute la journée masque sa colonne ; son **initiale** apparaît alors dans un bouton rond au-dessus du tableau : cliquer dessus fait réapparaître la colonne. **Masquer les absents** masque d'un coup toutes ces colonnes (**Afficher les absents** les remet).
+8. **À pourvoir** : ajoute à droite une colonne « À POURVOIR » (titre en rouge) où déposer les créneaux à attribuer plus tard ; ses cases s'affichent et s'impriment comme celles d'une personne (cliquer à nouveau pour retirer la colonne). Le petit bouton rond **« − »** dans l'en-tête d'une personne absente (toute la journée ou en partie) masque sa colonne, à l'écran et à l'impression ; son **initiale** apparaît alors dans un bouton rond au-dessus du tableau : cliquer dessus fait réapparaître la colonne. **Masquer les absents** masque d'un coup toutes ces colonnes (**Afficher les absents** les remet).
 9. **Boîte à outils** (à droite) : cliquer une case, puis un poste (Permanence, Bureau…) : il est appliqué immédiatement. Le bouton rond « − » la replie (« + » pour la rouvrir) ; elle se rétrécit quand le jour compte beaucoup de colonnes. Double-cliquer une case pour éditer son texte, cliquer une case vide pour ajouter une mission. L'horaire de la case ou de la plage sélectionnée est surligné en bleu dans la colonne de gauche.
 10. **Réinitialiser** : revient au planning de base du jour (les contraintes sont conservées ; Ctrl+Z annule).
-11. **Sauvegarder** : le planning enregistré de la journée est remplacé par le nouveau. **Imprimer** : une page A4 avec les couleurs des postes, sans les absents (si les couleurs n'apparaissent pas, cocher « Graphiques d'arrière-plan » dans la fenêtre d'impression).
+11. **Sauvegarder** : le planning enregistré de la journée est remplacé par le nouveau. **Aperçu** : la feuille A4 telle qu'elle sera imprimée, en grand (« Page entière » ou « Pleine largeur », Échap pour fermer). **Imprimer** : une page A4 avec les couleurs des postes, sans les absents (si les couleurs n'apparaissent pas, cocher « Graphiques d'arrière-plan » dans la fenêtre d'impression).
 
 Ne jamais saisir de **motif d'absence** : il n'est ni demandé ni enregistré.
 
