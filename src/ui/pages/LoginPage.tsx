@@ -6,6 +6,7 @@ export function LoginPage(props: { demo: boolean; onLogin: (mode: 'email' | 'dem
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
   const run = async (mode: 'email' | 'demo') => {
     setBusy(true);
     setErr(null);
@@ -51,7 +52,20 @@ export function LoginPage(props: { demo: boolean; onLogin: (mode: 'email' | 'dem
           }}
         >
           <input type="email" placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" aria-label="E-mail" data-testid="login-email" />
-          <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" aria-label="Mot de passe" data-testid="login-password" />
+          <div className="pwd-field">
+            <input type={showPwd ? 'text' : 'password'} placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" aria-label="Mot de passe" data-testid="login-password" />
+            <button
+              type="button"
+              className="pwd-toggle"
+              onClick={() => setShowPwd((v) => !v)}
+              aria-label={showPwd ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+              aria-pressed={showPwd}
+              title={showPwd ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+              data-testid="toggle-password"
+            >
+              {showPwd ? 'Masquer' : 'Afficher'}
+            </button>
+          </div>
           <button type="submit" className="primary" disabled={busy || !email || !password} data-testid="login-submit">
             Se connecter
           </button>
