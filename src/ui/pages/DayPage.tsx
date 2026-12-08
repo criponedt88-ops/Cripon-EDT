@@ -15,6 +15,8 @@ import { go } from '../router';
 import { useApp } from '../state';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** Pas de validation case par case dans l'écran du jour : aucune case « à valider ». */
+const settle = (p: Plan): Plan => (p.cells.some((c) => c.pending) ? { ...p, cells: p.cells.map((c) => (c.pending ? { ...c, pending: false } : c)) } : p);
 
 /** `fresh` : nouveau planning à partir du modèle de base (la sauvegarde existante sera écrasée). */
 export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean }) {
@@ -56,10 +58,10 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
           const v = d.version;
           setSaved(v);
           setPeople(mergePeople(v.people, app.people));
-          setHist(E.historyInit(v.plan));
+          setHist(E.historyInit(settle(v.plan)));
           setConstraints({ text: v.constraintsText, events: v.events });
         } else if (reference) {
-          setHist(E.historyInit(clone(reference)));
+          setHist(E.historyInit(settle(clone(reference))));
           setShowConstraints(true);
         }
       } catch (e) {
@@ -106,7 +108,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
       setHist((h) => {
         if (!h) return h;
         try {
-          const next = fn(h.present);
+          const next = settle(fn(h.present));
           if (next === h.present) return h;
           setDirty(true);
           return E.historyPush(h, next, label);
@@ -148,7 +150,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
       case 'times':
         return apply((p) => E.setCellTimes(p, c.id, a.start, a.end), `Horaires ${tag} → ${fmtRange(a.start, a.end)}`);
       case 'validate':
-        return apply((p) => E.validateCell(p, c.id), `Validé ${tag}`);
+        return;
       case 'unlock':
         return apply((p) => E.unlockCell(p, c.id), `Déverrouillé ${tag}`);
       case 'split':
@@ -219,7 +221,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
     setHidden(new Set());
     setSwapFrom(null);
     setConstraints({ text: '', events: [] });
-    setHist(E.historyInit(clone(reference)));
+    setHist(E.historyInit(settle(clone(reference))));
     setDirty(true);
     app.notify(saved ? 'Planning réinitialisé. « Sauvegarder » remplacera le planning enregistré.' : 'Planning réinitialisé.');
   };
@@ -383,11 +385,6 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
         <button onClick={resetPlan} data-testid="reset">
           Réinitialiser
         </button>
-        {pendingCount > 0 && (
-          <button onClick={() => apply(E.validateAll, 'Tout valider')} data-testid="validate-all">
-            Tout valider ({pendingCount})
-          </button>
-        )}
         <span className="sep" />
         <button className={hasAPourvoir ? 'active' : undefined} onClick={toggleAPourvoir} aria-pressed={hasAPourvoir} data-testid="toggle-apourvoir" title="Ajouter ou retirer la colonne des créneaux à pourvoir">
           À pourvoir
@@ -459,7 +456,6 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
               setSelected(null);
               setEmptySel({ col, row });
             }}
-            onValidate={(id) => apply((p) => E.validateCell(p, id), 'Validé (OK)')}
             ranges={ranges}
             onRangesChange={(r) => {
               setRanges(r);

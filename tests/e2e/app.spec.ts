@@ -180,6 +180,7 @@ test('aucune absence : le planning habituel reste tel quel', async ({ page }) =>
   await expect(page.getByTestId('timetable')).toBeVisible();
   await expect(page.getByTestId('uncovered-count')).toHaveCount(0);
   await expect(page.getByTestId('validate-all')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tout valider' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -260,6 +261,10 @@ test('outils du jour : horaires surlignés, boîte à outils, À pourvoir, absen
   await expect(editor.getByText('Intervertir avec')).toHaveCount(0);
   await editor.getByRole('button', { name: 'Permanence', exact: true }).click();
   await expect(tt.locator('td.selected')).toHaveText(/^Permanence/);
+  // plus de bouton « OK » ni de case « à valider »
+  await expect(tt.locator('.cell-tools')).toHaveCount(0);
+  await expect(tt.locator('td.pending')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^OK/ })).toHaveCount(0);
   await expect(tt.locator('td.uncovered', { hasText: /^Bureau$/ })).toHaveCount(0);
   // repliable par le bouton rond
   await page.getByTestId('toggle-toolbox').click();
