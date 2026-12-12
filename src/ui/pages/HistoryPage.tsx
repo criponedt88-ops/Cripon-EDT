@@ -1,5 +1,6 @@
 /** Historique : un planning enregistré par journée (écrasé à chaque sauvegarde), consultation, suppression. */
 import { useEffect, useState } from 'react';
+import { absenceLabel } from '../../domain/absences';
 import { longDate } from '../../domain/time';
 import type { DayVersion } from '../../domain/types';
 import type { DaySummary } from '../../storage/repository';
@@ -43,6 +44,9 @@ export function HistoryPage() {
       app.notify((e as Error).message, 'error');
     }
   };
+
+  // personnes absentes toute la journée : colonnes masquées, comme à l'impression
+  const hiddenCols = view ? new Set(view.plan.columns.filter((c) => absenceLabel(c, view.events, view.people) === 'absent(e)').map((c) => c.id)) : undefined;
 
   const shown = days.filter((d) => !filter || d.date.includes(filter) || longDate(d.date).toLowerCase().includes(filter.toLowerCase()));
 
@@ -94,7 +98,7 @@ export function HistoryPage() {
                   Contraintes : {view.events.filter((e) => e.type !== 'identity').map((e) => describeEvent(e, view.people)).join(' · ')}
                 </div>
               )}
-              <Timetable plan={view.plan} title={longDate(view.date)} readOnly />
+              <Timetable plan={view.plan} title={longDate(view.date)} readOnly hiddenCols={hiddenCols} />
             </div>
           )}
           {!view && shown.length > 0 && <p className="muted">Cliquer sur une journée pour voir son planning enregistré.</p>}

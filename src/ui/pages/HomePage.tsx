@@ -23,7 +23,7 @@ export function HomePage() {
       </div>
       {missing.length > 0 && (
         <div className="issue warning">
-          Modèle manquant pour : {missing.map((m) => WEEKDAY_LABEL[m]).join(', ')}. <a href="#/parametres/modeles">Importer les plannings Word</a>.
+          Modèle manquant pour : {missing.map((m) => WEEKDAY_LABEL[m]).join(', ')}. <a href="#/parametres/modeles">Créer le modèle (Paramètres → Modèles → Nouveau)</a>.
         </div>
       )}
       <div className="cards">

@@ -56,7 +56,8 @@ service cloud.firestore {
         allow read: if owner();
         allow write: if owner() && validWeekday(weekday) && isMap()
           && request.resource.data.currentVersionId is string;
-        allow delete: if false;
+        // supprimer le modèle du jour : ses versions restent restaurables
+        allow delete: if owner();
 
         // Versions de modèles : historique immuable
         match /versions/{versionId} {
@@ -66,6 +67,12 @@ service cloud.firestore {
             && request.resource.data.createdAt is string;
           allow update, delete: if false;
         }
+      }
+
+      // Paramètres de l'établissement : créneaux horaires des modèles, postes et couleurs
+      match /config/{docId} {
+        allow read: if owner();
+        allow write: if owner() && docId in ['creneaux', 'postes'] && isMap();
       }
 
       match /days/{date} {

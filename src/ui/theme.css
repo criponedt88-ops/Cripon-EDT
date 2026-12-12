@@ -245,3 +245,11 @@ table.simple input, table.simple select { max-width: 100%; }
 .print-sheet .tt-title { color: #000; font-size: 14px; padding: 2px; }
 .print-sheet .notes { color: #000; }
 .print-sheet .cell-tools, .print-sheet .lock, .print-sheet .replace-btn, .print-sheet .hide-col-btn { display: none; }
+/* paramètres : postes et couleurs, créneaux horaires */
+.swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--grid); flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.swatch.big { width: 30px; height: 30px; border-radius: 8px; }
+.swatch.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.color-picker { margin-top: 6px; flex-wrap: wrap; }
+.color-picker input[type='color'] { width: 34px; height: 26px; padding: 0 2px; }
+input.bad { border-color: var(--danger) !important; }
+.slots-table td, .slots-table th { padding: 3px 8px; }

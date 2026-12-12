@@ -2,7 +2,7 @@
 import type { Weekday } from '../domain/time';
 import { uid } from '../domain/text';
 import type { DayTemplate, DayVersion, Person, RuleSettings } from '../domain/types';
-import { clean, type AppSettings, type DaySummary, type Repository, type TemplateRecord, type YearInfo } from './repository';
+import { clean, type AppSettings, type ConfigId, type DaySummary, type Repository, type TemplateRecord, type YearInfo } from './repository';
 
 export class MemoryRepo implements Repository {
   readonly kind = 'memory' as const;
@@ -13,6 +13,8 @@ export class MemoryRepo implements Repository {
   private rules = new Map<string, RuleSettings>();
   private days = new Map<string, DaySummary>();
   private versions = new Map<string, DayVersion[]>();
+  private deletedTemplates = new Set<string>();
+  private config = new Map<string, object>();
   /** Simulation d'erreur réseau (tests) */
   failNext = false;
 
@@ -50,6 +52,7 @@ export class MemoryRepo implements Repository {
     this.people.get(yearId)?.delete(personId);
   }
   async getTemplate(yearId: string, weekday: Weekday) {
+    if (this.deletedTemplates.has(`${yearId}/${weekday}`)) return null;
     const list = this.templates.get(`${yearId}/${weekday}`) ?? [];
     return list.length ? clean(list[list.length - 1]) : null;
   }
@@ -63,7 +66,20 @@ export class MemoryRepo implements Repository {
     const rec: TemplateRecord = { versionId: uid('tpl'), template: clean(template), createdAt: new Date().toISOString() };
     list.push(rec);
     this.templates.set(key, list);
+    this.deletedTemplates.delete(key);
     return rec.versionId;
+  }
+  async deleteTemplate(yearId: string, weekday: Weekday) {
+    this.check();
+    this.deletedTemplates.add(`${yearId}/${weekday}`);
+  }
+  async getConfig<T>(yearId: string, id: ConfigId) {
+    const v = this.config.get(`${yearId}/${id}`);
+    return v ? (clean(v) as T) : null;
+  }
+  async saveConfig(yearId: string, id: ConfigId, data: object) {
+    this.check();
+    this.config.set(`${yearId}/${id}`, clean(data));
   }
   async getRules(yearId: string) {
     const r = this.rules.get(yearId);

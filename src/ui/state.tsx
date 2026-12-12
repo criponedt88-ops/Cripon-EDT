@@ -1,9 +1,11 @@
 /** État applicatif partagé : dépôt, année active, personnes, modèles, règles, notifications. */
+import { defaultPostes, type Poste, type SlotsConfig } from '../domain/config';
 import { applyHouseRules } from '../domain/houseRules';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { WEEKDAYS, schoolYearOf, todayParis, type Weekday } from '../domain/time';
 import { DEFAULT_RULES, type Person, type RuleSettings } from '../domain/types';
 import type { AppSettings, Repository, TemplateRecord, YearInfo } from '../storage/repository';
+import { PostesContext } from './postes';
 
 export interface Toast {
   id: number;
@@ -22,6 +24,10 @@ export interface AppState {
   people: Person[];
   rules: RuleSettings;
   templates: Partial<Record<Weekday, TemplateRecord | null>>;
+  /** Créneaux horaires paramétrés (null : pas encore définis) */
+  slots: SlotsConfig | null;
+  /** Postes et couleurs (liste par défaut tant qu'aucune n'est enregistrée) */
+  postes: Poste[];
   reload: () => Promise<void>;
   setYear: (id: string) => Promise<void>;
   notify: (text: string, kind?: Toast['kind']) => void;
@@ -48,6 +54,8 @@ export function AppProvider(props: { repo: Repository; userLabel: string; demo: 
   const [rules, setRules] = useState<RuleSettings>(DEFAULT_RULES);
   const [templates, setTemplates] = useState<Partial<Record<Weekday, TemplateRecord | null>>>({});
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [slots, setSlots] = useState<SlotsConfig | null>(null);
+  const [postes, setPostes] = useState<Poste[]>(defaultPostes);
 
   const notify = useCallback((text: string, kind: Toast['kind'] = 'info') => {
     const id = ++toastSeq;
@@ -67,6 +75,13 @@ export function AppProvider(props: { repo: Repository; userLabel: string; demo: 
         t[wd] = r ? { ...r, template: { ...r.template, plan: applyHouseRules(r.template.plan).plan } } : r;
       });
       setTemplates(t);
+      // paramètres facultatifs : une lecture refusée (règles pas encore publiées) n'empêche pas de travailler
+      const [sl, po] = await Promise.all([
+        repo.getConfig<{ days: SlotsConfig }>(yearId, 'creneaux').catch(() => null),
+        repo.getConfig<{ list: Poste[] }>(yearId, 'postes').catch(() => null),
+      ]);
+      setSlots(sl?.days ?? null);
+      setPostes(po?.list ?? defaultPostes());
     },
     [repo],
   );
@@ -117,13 +132,19 @@ export function AppProvider(props: { repo: Repository; userLabel: string; demo: 
       people,
       rules,
       templates,
+      slots,
+      postes,
       reload,
       setYear,
       notify,
       toasts,
       logout: props.onLogout,
     }),
-    [repo, props.userLabel, props.demo, ready, settings, years, people, rules, templates, reload, setYear, notify, toasts, props.onLogout],
+    [repo, props.userLabel, props.demo, ready, settings, years, people, rules, templates, slots, postes, reload, setYear, notify, toasts, props.onLogout],
   );
-  return <Ctx.Provider value={value}>{props.children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <PostesContext.Provider value={postes}>{props.children}</PostesContext.Provider>
+    </Ctx.Provider>
+  );
 }

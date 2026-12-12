@@ -184,26 +184,15 @@ test('aucune absence : le planning habituel reste tel quel', async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test('paramètres : import Word fictif, diagnostic du solveur', async ({ page }) => {
+test('paramètres : rubriques, personnes, ajout d’une personne', async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.goto('./#/parametres/modeles');
-  await page.getByTestId('open-import').click();
-  await page.getByTestId('import-file').setInputFiles('tests/fixtures/jeudi.fictif.docx');
-  const wiz = page.getByTestId('import-wizard');
-  await expect(wiz.getByText('Notes informatives séparées des missions')).toBeVisible();
-  await expect(wiz.getByTestId('timetable').locator('th', { hasText: 'ALEX' })).toBeVisible();
-  await expect(wiz.locator('select[aria-label="Jour"]')).toHaveValue('jeudi');
-  await wiz.getByTestId('import-save').click();
-  await expect(page.getByText('Modèle du jeudi enregistré.')).toBeVisible();
-  await expect(page.getByTestId('tpl-jeudi')).toContainText('jeudi.fictif.docx');
-
-  // l'ancien modèle reste restaurable
-  await page.getByTestId('tpl-jeudi').getByRole('button', { name: 'Versions' }).click();
-  await expect(page.getByRole('button', { name: 'Restaurer' })).toBeVisible();
-  await page.keyboard.press('Escape');
   await page.goto('./#/parametres/personnes');
-  await expect(page.getByTestId('people-tab').locator('input[aria-label="Nom"][value="Alex"]')).toBeVisible();
+  const tabs = page.locator('.tabs a');
+  await expect(tabs).toHaveText(['Année scolaire', 'Personnes', 'Créneaux horaires', 'Postes', 'Modèles']);
+  // plus d'alias ni de postes interdits
+  await expect(page.getByTestId('people-tab').getByLabel('Alias')).toHaveCount(0);
+  await expect(page.getByTestId('people-tab').getByLabel('Postes interdits')).toHaveCount(0);
 
   // ajouter une personne avec ses horaires : fiche enregistrée, colonne ajoutée au planning de base
   await page.getByTestId('add-person').click();
@@ -222,18 +211,124 @@ test('paramètres : import Word fictif, diagnostic du solveur', async ({ page })
   await page.goto('./#/');
   await page.getByTestId('day-lundi').click();
   await page.getByTestId('apply-constraints').click();
-  const col = page.getByTestId('timetable').locator('thead th', { hasText: /^DOMINIQUE$/ });
-  await expect(col).toBeVisible();
-  // grisée en dehors de 9h00-12h00
-  expect(await page.getByTestId('timetable').locator('td.cell.dark').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('timetable').locator('thead th', { hasText: /^DOMINIQUE$/ })).toBeVisible();
+  expect(await page.getByTestId('timetable').locator('td.cell.dark').count()).toBeGreaterThan(1); // grisée hors 9h00-12h00
+  expect(errors).toEqual([]);
+});
 
-  // plus d'onglet « Règles et arbitrages »
-  await expect(page.getByRole('link', { name: /Règles/ })).toHaveCount(0);
+const toMin = (v: string) => {
+  const m = /^(\d{1,2})h(\d{2})?$/.exec(v.trim())!;
+  return Number(m[1]) * 60 + Number(m[2] ?? 0);
+};
+const toTxt = (m: number) => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
 
-  // Web Worker + WebAssembly
-  await page.goto('./#/parametres/diagnostic');
-  await page.getByTestId('solver-test').click();
-  await expect(page.getByTestId('solver-status')).toContainText('prêt', { timeout: 30_000 });
+test('paramètres : créneaux horaires, postes et couleurs, modèles (nouveau, écraser, supprimer)', async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+
+  // créneaux : la fin d'un créneau devient le début du suivant
+  await page.goto('./#/parametres/creneaux');
+  await page.getByTestId('slots-day-lundi').click();
+  const rows = page.getByTestId('slot-row');
+  const n0 = await rows.count();
+  await page.getByTestId('slot-split-0').click();
+  await expect(rows).toHaveCount(n0 + 1);
+  const start = toMin(await page.getByTestId('slot-first-start').inputValue());
+  const end1 = toMin(await page.getByTestId('slot-end-1').inputValue());
+  const mid = start + Math.max(5, Math.floor((end1 - start) / 10) * 5);
+  await page.getByTestId('slot-end-0').fill(toTxt(mid));
+  await page.getByTestId('slot-end-0').press('Tab');
+  await expect(rows.nth(1).locator('td').nth(1)).toHaveText(toTxt(mid));
+  await page.getByTestId('slot-append').click();
+  await expect(rows).toHaveCount(n0 + 2);
+  await page.getByTestId('slot-remove-1').click();
+  await expect(rows).toHaveCount(n0 + 1);
+  await expect(rows.nth(0).locator('td').nth(3)).toHaveText(`${toTxt(start)}-${toTxt(end1)}`); // le précédent s'allonge
+  await page.getByTestId('slots-save').click();
+  await expect(page.getByText('Créneaux horaires enregistrés.')).toBeVisible();
+
+  // postes : nouvelle couleur pour « Bureau », création et suppression
+  await page.goto('./#/parametres/postes');
+  const bureau = page.getByTestId('poste-row').filter({ has: page.locator('input[value="Bureau"]') });
+  await bureau.getByTestId('poste-color').click();
+  await bureau.getByRole('button', { name: 'Bureau : #FFC58F' }).click();
+  await page.getByTestId('poste-new-name').fill('Infirmerie');
+  await page.getByRole('button', { name: 'Couleur du nouveau poste : #C9B3F5' }).click();
+  await page.getByTestId('poste-add').click();
+  await page.getByTestId('poste-row').filter({ has: page.locator('input[value="Bus"]') }).getByTestId('poste-delete').click();
+  await page.getByTestId('postes-save').click();
+  await expect(page.getByText('Postes enregistrés.')).toBeVisible();
+  await expect(page.getByTestId('poste-row').filter({ has: page.locator('input[value="Infirmerie"]') })).toHaveCount(1);
+  await expect(page.locator('input[value="Bus"]')).toHaveCount(0);
+
+  // la couleur s'applique dans les plannings ; la boîte à outils suit la liste
+  await page.goto('./#/');
+  await page.getByTestId('day-jeudi').click();
+  await page.getByTestId('apply-constraints').click();
+  const tt = page.getByTestId('timetable');
+  await expect(tt.locator('.run-hl', { hasText: /^Bureau$/ }).first()).toHaveCSS('background-color', 'rgb(255, 197, 143)');
+  await tt.locator('td.cell', { hasText: /^Aide bureau$/ }).first().click();
+  const editor = page.getByTestId('cell-editor');
+  await expect(editor.getByRole('button', { name: 'Infirmerie', exact: true })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Bus', exact: true })).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Infirmerie', exact: true }).click();
+  await expect(tt.locator('.run-hl', { hasText: /^Infirmerie$/ })).toHaveCSS('background-color', 'rgb(201, 179, 245)');
+  await expect(page.locator('.legend')).toContainText('Infirmerie');
+
+  // modèles : plus d'import Word ; « Nouveau » reprend les créneaux et le personnel du jour
+  await page.goto('./#/parametres/modeles');
+  await expect(page.getByTestId('open-import')).toHaveCount(0);
+  await page.getByTestId('tpl-new-lundi').click();
+  const ed = page.getByTestId('template-editor');
+  await expect(ed.getByRole('heading', { name: 'Nouveau modèle — Lundi' })).toBeVisible();
+  const ett = ed.getByTestId('timetable');
+  await expect(ett.locator('td.time').first()).toHaveText(`${toTxt(start)}-${toTxt(end1)}`);
+  await expect(ett.locator('thead th', { hasText: /^CAMILLE$/ })).toBeVisible();
+  await expect(ett.locator('td.cell[data-cell]:not(.dark)')).toHaveCount(0); // tableau vide
+  // remplir une case avec la boîte à outils, puis la glisser vers une autre personne
+  const firstFree = ett.locator('td.cell:not([data-cell])').first();
+  await firstFree.click();
+  await ed.getByTestId('cell-editor').getByRole('button', { name: 'Permanence', exact: true }).click();
+  await expect(ett.locator('td.cell', { hasText: /^Permanence$/ })).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await expect(ett.locator('td.cell', { hasText: /^Permanence$/ })).toHaveCount(0);
+  await page.keyboard.press('Control+y');
+  await expect(ett.locator('td.cell', { hasText: /^Permanence$/ })).toHaveCount(1);
+  await expect(ed.getByTestId('template-save')).toHaveText('Écraser et enregistrer sur le modèle actuel');
+  await ed.getByTestId('template-save').click(); // confirmation acceptée
+  await expect(page.getByText('Modèle du lundi enregistré.')).toBeVisible();
+  await expect(ed).toHaveCount(0);
+  await expect(page.getByTestId('tpl-lundi')).toContainText('Créé dans l’application');
+
+  // supprimer le modèle, puis le restaurer depuis « Versions »
+  await page.getByTestId('tpl-delete-lundi').click();
+  await expect(page.getByText('Modèle du lundi supprimé.')).toBeVisible();
+  await expect(page.getByTestId('tpl-lundi')).toContainText('Aucun modèle');
+  await page.goto('./#/');
+  await expect(page.getByTestId('day-lundi')).toBeDisabled();
+  await expect(page.getByText(/Modèle manquant pour : Lundi\./)).toBeVisible();
+  await page.goto('./#/parametres/modeles');
+  await page.getByTestId('tpl-lundi').getByRole('button', { name: 'Versions' }).click();
+  await page.getByRole('button', { name: 'Restaurer' }).first().click();
+  await expect(page.getByText('Modèle du lundi enregistré.').last()).toBeVisible();
+  await expect(page.getByTestId('tpl-lundi')).not.toContainText('Aucun modèle');
+  expect(errors).toEqual([]);
+});
+
+test('historique : les personnes absentes toute la journée ne sont pas affichées', async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await page.getByTestId('day-jeudi').click();
+  await page.getByTestId('absent-morgan').check();
+  await page.getByTestId('apply-constraints').click();
+  await page.getByTestId('save').click();
+  await page.getByTestId('confirm-save').click();
+  await page.getByRole('link', { name: 'Historique' }).click();
+  await page.getByTestId('history-item').first().locator('button').first().click();
+  const tt = page.getByTestId('timetable');
+  await expect(tt.locator('thead th', { hasText: /^CAMILLE$/ })).toBeVisible();
+  await expect(tt.locator('thead th', { hasText: /^MORGAN$/ })).toHaveCount(0);
+  await expect(page.getByTestId('history-constraints')).toContainText('Morgan absent(e) toute la journée');
   expect(errors).toEqual([]);
 });
 

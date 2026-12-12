@@ -3,6 +3,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { HIGHLIGHT_WEB } from '../../domain/roles';
 import type { GridCell, GridRow, Plan, Run } from '../../domain/types';
 import { APOURVOIR_COL } from '../../solver/assemble';
+import { colorSegments } from '../../domain/config';
+import { usePosteMatcher, usePostes } from '../postes';
 
 export interface TimetableProps {
   plan: Plan;
@@ -76,17 +78,39 @@ function runStyle(r: Run): React.CSSProperties | undefined {
   return undefined;
 }
 
+/** Texte d'une case : les noms de postes reçoivent la couleur définie dans Paramètres → Postes. */
 export function RunsView({ paras }: { paras: GridCell['paras'] }) {
+  const matcher = usePosteMatcher();
   return (
     <>
       {paras.map((p, i) => (
         <div key={i}>
           {p.runs.map((r, k) => {
+            const font = { fontWeight: r.bold ? 700 : undefined, fontStyle: r.italic ? 'italic' : undefined } as const;
+            const segs = colorSegments(r.text, matcher);
+            if (segs.length === 1 && !segs[0].color) {
+              const st = runStyle(r);
+              return (
+                <span key={k} className={st ? 'run-hl' : undefined} style={{ ...st, ...font }}>
+                  {r.text}
+                </span>
+              );
+            }
             const st = runStyle(r);
             return (
-              <span key={k} className={st ? 'run-hl' : undefined} style={{ ...st, fontWeight: r.bold ? 700 : undefined, fontStyle: r.italic ? 'italic' : undefined }}>
-                {r.text}
-              </span>
+              <Fragment key={k}>
+                {segs.map((sg, j) =>
+                  sg.color ? (
+                    <span key={j} className="run-hl" style={{ background: sg.color, ...font }}>
+                      {sg.text}
+                    </span>
+                  ) : (
+                    <span key={j} className={st && sg.text.trim() ? 'run-hl' : undefined} style={{ ...(sg.text.trim() ? st : undefined), ...font }}>
+                      {sg.text}
+                    </span>
+                  ),
+                )}
+              </Fragment>
             );
           })}
         </div>
@@ -517,13 +541,9 @@ export function Timetable(props: TimetableProps) {
 }
 
 export function Legend() {
+  const postes = usePostes();
   const items: [string, string][] = [
-    ['var(--perm)', 'Permanence'],
-    ['var(--bureau)', 'Bureau'],
-    ['var(--portillon)', 'Portillon / portail'],
-    ['var(--repas)', 'Repas'],
-    ['var(--dp)', 'Passage DP'],
-    ['var(--gris)', 'Bus / réfectoire'],
+    ...postes.filter((p) => p.color).map((p): [string, string] => [p.color, p.label]),
     ['var(--hs)', 'Hors service'],
     ['var(--deficit)', 'Non assuré (absence)'],
   ];

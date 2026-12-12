@@ -350,7 +350,7 @@ export function DayPage({ date, fresh = false }: { date: string; fresh?: boolean
   if (!plan || !reference)
     return (
       <div className="issue warning">
-        Aucun modèle pour ce jour. <a href="#/parametres/modeles">Importer le planning Word du jour</a>.
+        Aucun modèle pour ce jour. <a href="#/parametres/modeles">Créer le modèle du jour (Paramètres → Modèles → Nouveau)</a>.
       </div>
     );
 

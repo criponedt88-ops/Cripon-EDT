@@ -1,15 +1,28 @@
-/** Éditeur de modèle hebdomadaire : mêmes opérations que l'écran du jour, enregistrement en nouvelle version. */
-import { useState } from 'react';
+/** Éditeur de modèle hebdomadaire : mêmes opérations que l'écran du jour (glisser-déposer, Maj, Suppr), enregistrement en nouvelle version. */
+import { useEffect, useRef, useState } from 'react';
 import * as E from '../../domain/edit';
 import { fmtRange, parseRange, WEEKDAY_LABEL } from '../../domain/time';
 import { uid } from '../../domain/text';
-import type { DayTemplate, GridRow, Para, Person } from '../../domain/types';
+import type { DayTemplate, GridRow, Para, Person, Plan } from '../../domain/types';
 import { CellEditor, type EditAction } from './CellEditor';
-import { Timetable } from './Timetable';
+import { Timetable, type SwapMove, type TimeRange } from './Timetable';
 import { Dialog } from './widgets';
 
-export function TemplateEditor(props: { template: DayTemplate; people: Person[]; onClose: () => void; onSave: (t: DayTemplate) => Promise<void> }) {
-  const [hist, setHist] = useState(() => E.historyInit(props.template.plan));
+/** Pas de validation case par case : aucune case « à valider ». */
+const settle = (p: Plan): Plan => (p.cells.some((c) => c.pending) ? { ...p, cells: p.cells.map((c) => (c.pending ? { ...c, pending: false } : c)) } : p);
+
+export function TemplateEditor(props: {
+  template: DayTemplate;
+  people: Person[];
+  /** Modèle créé avec « Nouveau » */
+  isNew?: boolean;
+  /** Un modèle existe déjà pour ce jour : l'enregistrement le remplace */
+  existing?: boolean;
+  onClose: () => void;
+  onSave: (t: DayTemplate) => Promise<void>;
+}) {
+  const [hist, setHist] = useState(() => E.historyInit(settle(props.template.plan)));
+  const [ranges, setRanges] = useState<TimeRange[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [empty, setEmpty] = useState<{ col: string; row: GridRow } | null>(null);
   const [clip, setClip] = useState<Para[] | null>(null);
@@ -23,7 +36,7 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
   const apply = (fn: (p: typeof plan) => typeof plan, label: string) => {
     try {
       setErr(null);
-      setHist((h) => E.historyPush(h, fn(h.present), label));
+      setHist((h) => E.historyPush(h, settle(fn(h.present)), label));
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -98,11 +111,58 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
     setNewCol('');
   };
 
+  const onSwapRanges = (moves: SwapMove[]) => {
+    if (!moves.length) return;
+    setSel(null);
+    setEmpty(null);
+    setRanges([]);
+    apply((p) => E.swapRanges(p, moves), 'Glisser-déposer');
+  };
+
+  // touche Suppr : vide les blocs sélectionnés ou la case cliquée ; Ctrl+Z / Ctrl+Y
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (t && /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      setHist((h) => (e.shiftKey ? E.redo(h) : E.undo(h)));
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      setHist((h) => E.redo(h));
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      if (ranges.length) {
+        apply((p) => E.clearRanges(p, ranges), 'Blocs vidés');
+        setRanges([]);
+      } else if (cell && !cell.dark) {
+        setSel(null);
+        apply((p) => E.clearRanges(p, [{ col: cell.col, start: cell.start, end: cell.end }]), 'Case vidée');
+      }
+    } else if (e.key === 'Escape' && (ranges.length || sel || empty)) {
+      e.stopPropagation();
+      setRanges([]);
+      setSel(null);
+      setEmpty(null);
+    }
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+
+  const save = () => {
+    const day = WEEKDAY_LABEL[props.template.weekday].toLowerCase();
+    if (props.existing && !confirm(`Remplacer le modèle actuel du ${day} par celui-ci ? L’ancien reste restaurable dans « Versions ».`)) return;
+    void props.onSave({ ...props.template, plan: { ...plan, cells: plan.cells.map((c) => ({ ...c, pending: undefined, locked: undefined, origin: 'reference' as const })) }, source: { ...props.template.source, importedAt: new Date().toISOString() } });
+  };
+
   const confirmRows = () => apply((p) => ({ ...p, rows: p.rows.map((r) => ({ ...r, proposed: undefined })) }), 'Bornes confirmées');
 
   return (
     <Dialog
-      title={`Modèle — ${WEEKDAY_LABEL[props.template.weekday]}`}
+      title={`${props.isNew ? 'Nouveau modèle' : 'Modèle'} — ${WEEKDAY_LABEL[props.template.weekday]}`}
       onClose={props.onClose}
       wide
       testId="template-editor"
@@ -116,13 +176,8 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
           </button>
           <span className="spacer" />
           <button onClick={props.onClose}>Fermer</button>
-          <button
-            className="primary"
-            onClick={() =>
-              props.onSave({ ...props.template, plan: { ...plan, cells: plan.cells.map((c) => ({ ...c, pending: undefined, locked: undefined, origin: 'reference' as const })) }, source: { ...props.template.source, importedAt: new Date().toISOString() } })
-            }
-          >
-            Enregistrer (nouvelle version)
+          <button className="primary" onClick={save} data-testid="template-save">
+            {props.existing ? 'Écraser et enregistrer sur le modèle actuel' : 'Enregistrer le modèle'}
           </button>
         </>
       }
@@ -157,7 +212,18 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
           plan={plan}
           title={plan.title}
           selectedId={sel}
+          ranges={ranges}
+          onRangesChange={(r) => {
+            setRanges(r);
+            if (r.length) {
+              setSel(null);
+              setEmpty(null);
+            }
+          }}
+          onSwapRanges={onSwapRanges}
+          emptySel={empty ? { col: empty.col, rowId: empty.row.id } : null}
           onCellClick={(c) => {
+            setRanges([]);
             if (swap && swap !== c.id) {
               const a = swap;
               setSwap(null);
@@ -167,11 +233,12 @@ export function TemplateEditor(props: { template: DayTemplate; people: Person[];
             setEmpty(null);
           }}
           onEmptyClick={(col, row) => {
+            setRanges([]);
             setSel(null);
             setEmpty({ col, row });
           }}
         />
-        <div className="panel">
+        <div className="panel side">
           <CellEditor plan={plan} cell={cell} empty={empty} clipboard={clip} swapping={!!swap} onAction={onAction} onClose={() => { setSel(null); setEmpty(null); }} />
         </div>
       </div>

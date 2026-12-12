@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { HIGHLIGHT_WEB, paraText, parseLabel, ROLES, type RoleCode } from '../../domain/roles';
+import { HIGHLIGHT_WEB, paraText, parseLabel, ROLES } from '../../domain/roles';
 import { fmtRange, type Minute } from '../../domain/time';
 import type { GridCell, GridRow, Para, Plan } from '../../domain/types';
+import { usePostes } from '../postes';
 import { RunsView } from './Timetable';
 import { TimeInput } from './widgets';
 
-const QUICK: RoleCode[] = ['PERM', 'BUREAU', 'PORTILLON', 'PORTAIL', 'BUS', 'REPAS', 'DP', 'REFECTOIRE', 'COUR', 'TOILETTES', 'RANG_INF', 'RANG_VS', 'COULOIR_A', 'COULOIR_B', 'AIDE_BUREAU', 'GESTION'];
 
 export type EditAction =
   | { kind: 'text'; text: string }
@@ -48,6 +48,7 @@ export function CellEditor(props: {
   onClose: () => void;
 }) {
   const { cell, plan } = props;
+  const postes = usePostes();
   const [text, setText] = useState('');
   const [start, setStart] = useState<Minute | null>(null);
   const [end, setEnd] = useState<Minute | null>(null);
@@ -82,15 +83,16 @@ export function CellEditor(props: {
           <TimeInput value={end} onChange={setEnd} label="Fin" />
         </div>
         <div className="row">
-          {QUICK.map((r) => (
+          {postes.map((r) => (
             <button
-              key={r}
+              key={r.id}
               className="small"
               disabled={start === null || end === null}
               title="Ajouter ce poste immédiatement"
-              onClick={() => props.onAction({ kind: 'add', col: colId, start: start!, end: end!, text: ROLES[r].canonical })}
+              style={r.color ? { boxShadow: `inset 3px 0 0 ${r.color}` } : undefined}
+              onClick={() => props.onAction({ kind: 'add', col: colId, start: start!, end: end!, text: r.label })}
             >
-              {ROLES[r].label}
+              {r.label}
             </button>
           ))}
         </div>
@@ -124,18 +126,19 @@ export function CellEditor(props: {
       <textarea value={text} onChange={(e) => setText(e.target.value)} disabled={locked} style={{ minHeight: 50 }} data-testid="cell-text" />
       <RoleChips text={text} />
       <div className="row">
-        {QUICK.map((r) => (
+        {postes.map((r) => (
           <button
-            key={r}
+            key={r.id}
             className="small"
             disabled={locked}
             title="Appliquer ce poste immédiatement"
+            style={r.color ? { boxShadow: `inset 3px 0 0 ${r.color}` } : undefined}
             onClick={() => {
-              setText(ROLES[r].canonical);
-              if (ROLES[r].canonical !== paraText(c.paras)) props.onAction({ kind: 'text', text: ROLES[r].canonical });
+              setText(r.label);
+              if (r.label !== paraText(c.paras)) props.onAction({ kind: 'text', text: r.label });
             }}
           >
-            {ROLES[r].label}
+            {r.label}
           </button>
         ))}
       </div>

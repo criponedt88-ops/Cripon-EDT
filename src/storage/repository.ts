@@ -42,6 +42,8 @@ export interface Backup {
   days: { summary: DaySummary; versions: DayVersion[] }[];
 }
 
+export type ConfigId = 'creneaux' | 'postes';
+
 export interface Repository {
   readonly kind: 'firestore' | 'memory';
   getSettings(): Promise<AppSettings | null>;
@@ -54,6 +56,11 @@ export interface Repository {
   getTemplate(yearId: string, weekday: Weekday): Promise<TemplateRecord | null>;
   listTemplateVersions(yearId: string, weekday: Weekday): Promise<TemplateRecord[]>;
   saveTemplate(yearId: string, template: DayTemplate): Promise<string>;
+  /** Supprime le modèle du jour (ses versions restent restaurables). */
+  deleteTemplate(yearId: string, weekday: Weekday): Promise<void>;
+  /** Paramètres de l'établissement : créneaux horaires et postes. */
+  getConfig<T>(yearId: string, id: ConfigId): Promise<T | null>;
+  saveConfig(yearId: string, id: ConfigId, data: object): Promise<void>;
   getRules(yearId: string): Promise<RuleSettings | null>;
   saveRules(yearId: string, rules: RuleSettings): Promise<void>;
   listDays(yearId: string): Promise<DaySummary[]>;

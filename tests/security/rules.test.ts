@@ -104,6 +104,27 @@ describe('règles Firestore', () => {
     await assertSucceeds(deleteDoc(doc(db, 'years/2026-2027/days/2026-12-03')));
   });
 
+  it('créneaux, postes et suppression du modèle du jour : propriétaire seul', async () => {
+    const db = modularDb(AUTHORIZED_UID);
+    const repo = new FirestoreRepo(db);
+    await repo.saveYear({ id: '2026-2027', label: '2026–2027', archived: false, createdAt: new Date().toISOString() });
+    const slots = { lundi: [{ start: 450, end: 480 }, { start: 480, end: 510 }] };
+    await repo.saveConfig('2026-2027', 'creneaux', { days: slots });
+    await repo.saveConfig('2026-2027', 'postes', { list: [{ id: 'bureau', label: 'Bureau', color: '#FFC58F' }] });
+    expect(await repo.getConfig<{ days: unknown }>('2026-2027', 'creneaux')).toEqual({ days: slots });
+    expect((await repo.getConfig<{ list: unknown[] }>('2026-2027', 'postes'))?.list).toHaveLength(1);
+    await assertFails(setDoc(doc(db, 'years/2026-2027/config/autre'), { x: 1 }));
+    const other = modularDb('un-autre-compte');
+    await assertFails(getDoc(doc(other, 'years/2026-2027/config/postes')));
+    await assertFails(setDoc(doc(other, 'years/2026-2027/config/postes'), { list: [] }));
+
+    const tid = await repo.saveTemplate('2026-2027', demoTemplate('mardi'));
+    await assertFails(deleteDoc(doc(other, 'years/2026-2027/templates/mardi')));
+    await repo.deleteTemplate('2026-2027', 'mardi');
+    expect(await repo.getTemplate('2026-2027', 'mardi')).toBeNull();
+    await assertFails(deleteDoc(doc(db, `years/2026-2027/templates/mardi/versions/${tid}`)));
+  });
+
   it('les écritures mal formées sont refusées même pour le propriétaire', async () => {
     const db = modularDb(AUTHORIZED_UID);
     await assertFails(setDoc(doc(db, 'years/annee'), { id: 'annee', label: 'x', archived: false }));
@@ -140,5 +161,8 @@ describe('règles anciennes encore publiées', () => {
     expect(day?.version.id).toBe(v3.id);
     expect((await repo.listDays('2026-2027')).map((d) => d.label)).toEqual(['Troisième']);
     await expect(repo.deleteDay('2026-2027', '2026-12-10')).rejects.toThrow(RULES_HINT);
+    await repo.saveTemplate('2026-2027', tpl);
+    await expect(repo.deleteTemplate('2026-2027', 'jeudi')).rejects.toThrow(RULES_HINT);
+    await expect(repo.saveConfig('2026-2027', 'postes', { list: [] })).rejects.toThrow(RULES_HINT);
   });
 });

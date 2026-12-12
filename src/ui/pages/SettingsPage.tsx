@@ -1,23 +1,23 @@
-/** Paramètres : année scolaire, personnes, modèles (import Word), règles et arbitrages, sauvegarde, diagnostic. */
+/** Paramètres : année scolaire, personnes, créneaux horaires, postes, modèles. */
 import { useEffect, useState } from 'react';
+import { blankTemplate, slotsFor } from '../../domain/config';
 import * as E from '../../domain/edit';
-import { ROLES, ROLE_CODES, type RoleCode } from '../../domain/roles';
 import { slug } from '../../domain/text';
-import { WEEKDAYS, WEEKDAY_LABEL, fmtRange, parseRange, type Weekday } from '../../domain/time';
-import { DEFAULT_RULES, SCHEMA_VERSION, type DayHours, type DayTemplate, type Person } from '../../domain/types';
-import type { Backup, TemplateRecord } from '../../storage/repository';
-import { ImportWizard } from '../components/ImportWizard';
+import { WEEKDAYS, WEEKDAY_LABEL, type Weekday } from '../../domain/time';
+import { DEFAULT_RULES, type DayHours, type DayTemplate, type Person } from '../../domain/types';
+import type { TemplateRecord } from '../../storage/repository';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { Timetable } from '../components/Timetable';
-import { Dialog, TimeInput, download } from '../components/widgets';
+import { Dialog, TimeInput } from '../components/widgets';
+import { PostesTab, SlotsTab } from './ConfigTabs';
 import { useApp } from '../state';
 
 const TABS: [string, string][] = [
   ['annee', 'Année scolaire'],
   ['personnes', 'Personnes'],
+  ['creneaux', 'Créneaux horaires'],
+  ['postes', 'Postes'],
   ['modeles', 'Modèles'],
-  ['sauvegarde', 'Sauvegarde'],
-  ['diagnostic', 'Diagnostic'],
 ];
 
 export function SettingsPage({ tab }: { tab: string }) {
@@ -33,9 +33,9 @@ export function SettingsPage({ tab }: { tab: string }) {
       </div>
       {tab === 'annee' && <YearTab />}
       {tab === 'personnes' && <PeopleTab />}
+      {tab === 'creneaux' && <SlotsTab />}
+      {tab === 'postes' && <PostesTab />}
       {tab === 'modeles' && <TemplatesTab />}
-      {tab === 'sauvegarde' && <BackupTab />}
-      {tab === 'diagnostic' && <DiagnosticTab />}
     </div>
   );
 }
@@ -60,6 +60,8 @@ function YearTab() {
           const t = app.templates[wd];
           if (t) await app.repo.saveTemplate(id, t.template);
         }
+        if (app.slots) await app.repo.saveConfig(id, 'creneaux', { days: app.slots });
+        await app.repo.saveConfig(id, 'postes', { list: app.postes });
       }
       app.notify(`Année ${id} créée.`);
       setLabel('');
@@ -207,8 +209,6 @@ function PeopleTab() {
               <th>Nom</th>
               <th>Rôle</th>
               <th>Actif</th>
-              <th>Alias</th>
-              <th>Interdits</th>
               {WEEKDAYS.map((wd) => (
                 <th key={wd}>{WEEKDAY_LABEL[wd]}</th>
               ))}
@@ -224,29 +224,6 @@ function PeopleTab() {
                 <td>{p.kind === 'cpe' ? 'CPE' : 'AED'}</td>
                 <td>
                   <input type="checkbox" checked={p.active} onChange={(e) => upd(p.id, (x) => ({ ...x, active: e.target.checked }))} aria-label="Actif" />
-                </td>
-                <td>
-                  <input
-                    value={p.aliases.join(', ')}
-                    onChange={(e) => upd(p.id, (x) => ({ ...x, aliases: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) }))}
-                    style={{ width: 110 }}
-                    aria-label="Alias"
-                  />
-                </td>
-                <td>
-                  <select
-                    multiple
-                    value={p.restrictions?.noRoles ?? []}
-                    onChange={(e) => upd(p.id, (x) => ({ ...x, restrictions: { noRoles: Array.from(e.target.selectedOptions).map((o) => o.value as RoleCode) } }))}
-                    style={{ height: 52, width: 110 }}
-                    aria-label="Postes interdits"
-                  >
-                    {ROLE_CODES.filter((r) => ROLES[r].kind === 'mandatory').map((r) => (
-                      <option key={r} value={r}>
-                        {ROLES[r].label}
-                      </option>
-                    ))}
-                  </select>
                 </td>
                 {WEEKDAYS.map((wd) => {
                   const h = p.hours[wd];
@@ -283,7 +260,7 @@ function PeopleTab() {
         </table>
       </div>
       {list.some((p) => p.kind === 'cpe' && WEEKDAYS.some((wd) => !p.hours[wd])) && (
-        <div className="issue warning">Horaires de la CPE incomplets : ils ne figurent pas dans les Word et doivent être saisis ici.</div>
+        <div className="issue warning">Horaires de la CPE incomplets : les saisir ici.</div>
       )}
       <div className="row">
         <button className="primary" onClick={() => setAdding(true)} data-testid="add-person">
@@ -383,29 +360,11 @@ function AddPersonDialog(props: { hasTemplates: boolean; onClose: () => void; on
 
 // ---------------------------------------------------------------------------
 
-function blankTemplate(wd: Weekday, people: Person[]): DayTemplate {
-  const cols = people
-    .filter((p) => p.active && p.kind === 'aed' && p.hours[wd])
-    .map((p) => ({ id: `col_${p.id}`, header: p.name.toUpperCase(), kind: 'aed' as const, personId: p.id }));
-  const cpe = people.find((p) => p.kind === 'cpe');
-  const columns = [...cols, { id: 'col_cpe', header: '', kind: 'cpe' as const, personId: cpe?.id ?? 'cpe' }];
-  const rows = [];
-  for (let t = 7 * 60 + 30; t < 18 * 60; t += 30) rows.push({ id: `r${t}`, label: fmtRange(t, t + 30), start: t, end: t + 30 });
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    weekday: wd,
-    plan: { title: WEEKDAY_LABEL[wd].toUpperCase(), weekday: wd, columns, rows, cells: [], notes: [] },
-    infoNotes: [],
-    source: { fileName: null, importedAt: new Date().toISOString() },
-    issues: [],
-  };
-}
-
 function TemplatesTab() {
   const app = useApp();
-  const [wizard, setWizard] = useState(false);
   const [view, setView] = useState<Weekday | null>(null);
   const [edit, setEdit] = useState<DayTemplate | null>(null);
+  const [editNew, setEditNew] = useState(false);
   const [versions, setVersions] = useState<{ wd: Weekday; list: TemplateRecord[] } | null>(null);
 
   const saveTemplate = async (t: DayTemplate, people?: Person[]) => {
@@ -414,16 +373,28 @@ function TemplatesTab() {
     await app.reload();
     app.notify(`Modèle du ${WEEKDAY_LABEL[t.weekday].toLowerCase()} enregistré.`);
   };
+  const newTemplate = (wd: Weekday) => {
+    setEditNew(true);
+    setEdit(blankTemplate(wd, app.people, slotsFor(wd, app.slots, app.templates[wd]?.template.plan)));
+  };
+  const removeTemplate = async (wd: Weekday) => {
+    if (!confirm(`Supprimer le modèle du ${WEEKDAY_LABEL[wd].toLowerCase()} ? Ce jour n’aura plus de planning de base tant qu’un nouveau modèle n’est pas créé. Les journées déjà enregistrées ne sont pas touchées ; l’ancien modèle reste restaurable dans « Versions ».`)) return;
+    try {
+      await app.repo.deleteTemplate(app.yearId, wd);
+      if (view === wd) setView(null);
+      await app.reload();
+      app.notify(`Modèle du ${WEEKDAY_LABEL[wd].toLowerCase()} supprimé.`);
+    } catch (e) {
+      app.notify((e as Error).message, 'error');
+    }
+  };
   const showVersions = async (wd: Weekday) => setVersions({ wd, list: (await app.repo.listTemplateVersions(app.yearId, wd)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
 
   return (
     <div className="col">
-      <div className="row">
-        <button className="primary" onClick={() => setWizard(true)} data-testid="open-import">
-          Importer des Word (.docx)
-        </button>
-        <span className="muted">Un fichier par jour ; le jour est détecté depuis le titre ou le nom du fichier.</span>
-      </div>
+      <p className="muted" style={{ margin: 0 }}>
+        « Nouveau » crée un modèle vide avec les créneaux horaires du jour (Paramètres → Créneaux horaires) et une colonne par personne qui travaille ce jour-là ; l’enregistrer remplace le modèle actuel (l’ancien reste dans « Versions »).
+      </p>
       <div className="cards">
         {WEEKDAYS.map((wd) => {
           const t = app.templates[wd];
@@ -433,7 +404,7 @@ function TemplatesTab() {
               {t ? (
                 <>
                   <span className="muted" style={{ fontSize: 12 }}>
-                    {t.template.source.fileName ?? 'Créé sans Word'} · {new Date(t.createdAt).toLocaleDateString('fr-FR')}
+                    {t.template.source.fileName ?? 'Créé dans l’application'} · {new Date(t.createdAt).toLocaleDateString('fr-FR')}
                   </span>
                   <span className="muted" style={{ fontSize: 12 }}>
                     {t.template.plan.columns.length} colonnes · {t.template.plan.rows.length} lignes
@@ -446,19 +417,24 @@ function TemplatesTab() {
                     <button className="small" onClick={() => setEdit(t.template)}>
                       Modifier
                     </button>
-                    <button className="small" onClick={() => showVersions(wd)}>
-                      Versions
-                    </button>
                   </div>
                 </>
               ) : (
-                <>
-                  <span className="badge warn">Aucun modèle</span>
-                  <button className="small" onClick={() => setEdit(blankTemplate(wd, app.people))}>
-                    Créer sans Word
-                  </button>
-                </>
+                <span className="badge warn">Aucun modèle</span>
               )}
+              <div className="row">
+                <button className="small primary" onClick={() => newTemplate(wd)} data-testid={`tpl-new-${wd}`}>
+                  Nouveau
+                </button>
+                {t && (
+                  <button className="small danger" onClick={() => removeTemplate(wd)} data-testid={`tpl-delete-${wd}`}>
+                    Supprimer
+                  </button>
+                )}
+                <button className="small" onClick={() => showVersions(wd)}>
+                  Versions
+                </button>
+              </div>
             </div>
           );
         })}
@@ -479,16 +455,21 @@ function TemplatesTab() {
           <Timetable plan={app.templates[view]!.template.plan} title={app.templates[view]!.template.plan.title} readOnly showLegend />
         </div>
       )}
-      {wizard && <ImportWizard people={app.people} existing={app.templates} onClose={() => setWizard(false)} onSave={saveTemplate} />}
       {edit && (
         <TemplateEditor
           template={edit}
+          isNew={!!editNew}
+          existing={!!app.templates[edit.weekday]}
           people={app.people}
-          onClose={() => setEdit(null)}
+          onClose={() => {
+            setEdit(null);
+            setEditNew(false);
+          }}
           onSave={async (t) => {
             try {
               await saveTemplate(t);
               setEdit(null);
+              setEditNew(false);
             } catch (e) {
               app.notify((e as Error).message, 'error');
             }
@@ -497,21 +478,26 @@ function TemplatesTab() {
       )}
       {versions && (
         <Dialog title={`Versions du modèle — ${WEEKDAY_LABEL[versions.wd]}`} onClose={() => setVersions(null)}>
+          {versions.list.length === 0 && <p className="muted">Aucune version enregistrée pour ce jour.</p>}
           <table className="simple" style={{ width: '100%' }}>
             <tbody>
-              {versions.list.map((v, k) => (
+              {versions.list.map((v) => (
                 <tr key={v.versionId}>
                   <td>{new Date(v.createdAt).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}</td>
                   <td>{v.template.source.fileName ?? 'Éditeur'}</td>
                   <td>
-                    {k === 0 ? (
+                    {v.versionId === app.templates[versions.wd]?.versionId ? (
                       <span className="badge ok">actuelle</span>
                     ) : (
                       <button
                         className="small"
                         onClick={async () => {
-                          await saveTemplate(v.template);
-                          setVersions(null);
+                          try {
+                            await saveTemplate(v.template);
+                            setVersions(null);
+                          } catch (e) {
+                            app.notify((e as Error).message, 'error');
+                          }
                         }}
                       >
                         Restaurer
@@ -528,163 +514,3 @@ function TemplatesTab() {
   );
 }
 
-// ---------------------------------------------------------------------------
-
-function BackupTab() {
-  const app = useApp();
-  const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Backup | null>(null);
-
-  const exportJson = async () => {
-    setBusy(true);
-    try {
-      const year = app.years.find((y) => y.id === app.yearId)!;
-      const templates: TemplateRecord[] = [];
-      for (const wd of WEEKDAYS) templates.push(...(await app.repo.listTemplateVersions(app.yearId, wd)));
-      const days = [];
-      for (const summary of await app.repo.listDays(app.yearId)) days.push({ summary, versions: await app.repo.listDayVersions(app.yearId, summary.date) });
-      const b: Backup = { format: 'cripon-edt-backup', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), yearId: app.yearId, year, people: app.people, rules: app.rules, templates, days };
-      download(`cripon-edt-sauvegarde-${app.yearId}-${new Date().toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(b, null, 1)], { type: 'application/json' }));
-    } catch (e) {
-      app.notify((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onFile = async (f: File | undefined) => {
-    if (!f) return;
-    try {
-      const b = JSON.parse(await f.text()) as Backup;
-      if (b.format !== 'cripon-edt-backup' || !b.yearId || !Array.isArray(b.people)) throw new Error('Fichier de sauvegarde non reconnu.');
-      if (b.schemaVersion > SCHEMA_VERSION) throw new Error('Sauvegarde produite par une version plus récente de l’application.');
-      setPending(b);
-    } catch (e) {
-      app.notify((e as Error).message, 'error');
-    }
-  };
-
-  const restore = async () => {
-    if (!pending) return;
-    setBusy(true);
-    try {
-      const b = pending;
-      await app.repo.saveYear(b.year);
-      await app.repo.savePeople(b.yearId, b.people);
-      await app.repo.saveRules(b.yearId, { ...DEFAULT_RULES, ...b.rules });
-      for (const t of [...b.templates].sort((x, y) => x.createdAt.localeCompare(y.createdAt))) await app.repo.saveTemplate(b.yearId, t.template);
-      for (const d of b.days) {
-        const vs = [...d.versions].sort((x, y) => x.createdAt.localeCompare(y.createdAt));
-        const current = vs.find((v) => v.id === d.summary.currentVersionId);
-        for (const v of [...vs.filter((v) => v !== current), ...(current ? [current] : [])]) {
-          const { id: _id, ...rest } = v;
-          await app.repo.saveDayVersion(b.yearId, rest);
-        }
-      }
-      setPending(null);
-      await app.setYear(b.yearId);
-      await app.reload();
-      app.notify('Sauvegarde restaurée.');
-    } catch (e) {
-      app.notify((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="panel col">
-      <div className="issue warning">La sauvegarde contient des données nominatives : conservez-la sur un support sûr, jamais sur GitHub ni sur un PC partagé.</div>
-      <div className="row">
-        <button className="primary" onClick={exportJson} disabled={busy} data-testid="backup-export">
-          Exporter l’année {app.yearId} (JSON)
-        </button>
-        <label className="row">
-          Restaurer : <input type="file" accept="application/json,.json" onChange={(e) => onFile(e.target.files?.[0])} />
-        </label>
-      </div>
-      {pending && (
-        <Dialog
-          title="Restaurer une sauvegarde"
-          onClose={() => setPending(null)}
-          footer={
-            <>
-              <button onClick={() => setPending(null)}>Annuler</button>
-              <button className="primary" disabled={busy} onClick={restore}>
-                Restaurer
-              </button>
-            </>
-          }
-        >
-          <p>
-            Année {pending.yearId} · {pending.people.length} personnes · {pending.templates.length} versions de modèles · {pending.days.length} journées. Exportée le{' '}
-            {new Date(pending.exportedAt).toLocaleString('fr-FR')}.
-          </p>
-          <p className="muted">Les données sont ajoutées comme nouvelles versions ; rien n’est supprimé.</p>
-        </Dialog>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-function DiagnosticTab() {
-  const app = useApp();
-  const [solver, setSolver] = useState<string>('non testé');
-  const [testRange, setTestRange] = useState('');
-  const test = async () => {
-    setSolver('chargement…');
-    const { pingSolver } = await import('../../solver/client');
-    const t0 = performance.now();
-    const r = await pingSolver();
-    setSolver(r.ready ? `prêt (${Math.round(performance.now() - t0)} ms)` : `indisponible : ${r.message ?? ''}`);
-  };
-  const missingCpe = app.people.filter((p) => p.kind === 'cpe' && WEEKDAYS.some((wd) => !p.hours[wd]));
-  return (
-    <div className="panel col">
-      <table className="simple">
-        <tbody>
-          <tr>
-            <th>Stockage</th>
-            <td>{app.repo.kind === 'firestore' ? 'Firestore (cache mémoire, aucune persistance locale)' : 'Mémoire (démonstration)'}</td>
-          </tr>
-          <tr>
-            <th>Année active</th>
-            <td>{app.yearId}</td>
-          </tr>
-          <tr>
-            <th>Personnes</th>
-            <td>
-              {app.people.length} ({app.people.filter((p) => p.active).length} actives)
-            </td>
-          </tr>
-          <tr>
-            <th>Modèles</th>
-            <td>{WEEKDAYS.map((wd) => `${WEEKDAY_LABEL[wd]} ${app.templates[wd] ? '✓' : '✗'}`).join(' · ')}</td>
-          </tr>
-          <tr>
-            <th>Solveur (Web Worker + WebAssembly)</th>
-            <td className="row">
-              <span data-testid="solver-status">{solver}</span>
-              <button className="small" onClick={test} data-testid="solver-test">
-                Tester
-              </button>
-            </td>
-          </tr>
-          <tr>
-            <th>Version</th>
-            <td>
-              schéma {SCHEMA_VERSION} · {import.meta.env.MODE}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      {missingCpe.length > 0 && <div className="issue warning">Horaires CPE à compléter (Paramètres › Personnes).</div>}
-      <label className="row">
-        Tester une plage horaire : <input value={testRange} onChange={(e) => setTestRange(e.target.value)} placeholder="10h15-10h30" />
-        <span className="muted">{testRange ? (parseRange(testRange) ? fmtRange(...parseRange(testRange)!) : 'non reconnue') : ''}</span>
-      </label>
-    </div>
-  );
-}

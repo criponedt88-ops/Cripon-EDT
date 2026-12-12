@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import type { Weekday } from '../domain/time';
 import { SCHEMA_VERSION, type DayTemplate, type DayVersion, type Person, type RuleSettings } from '../domain/types';
-import { clean, type AppSettings, type DaySummary, type Repository, type TemplateRecord, type YearInfo } from './repository';
+import { clean, type AppSettings, type ConfigId, type DaySummary, type Repository, type TemplateRecord, type YearInfo } from './repository';
 
 /** Message affiché quand les règles publiées dans la console sont antérieures à firestore.rules. */
 export const RULES_HINT =
@@ -160,6 +160,32 @@ export class FirestoreRepo implements Repository {
       b2.set(dayRef, { ...summary, currentVersionId: fresh.id });
       await b2.commit();
       return v2;
+    });
+  }
+  deleteTemplate(yearId: string, weekday: Weekday) {
+    return guard(async () => {
+      try {
+        await deleteDoc(doc(this.db, 'years', yearId, 'templates', weekday));
+      } catch (e) {
+        if (isDenied(e)) throw new Error(`Suppression refusée par Firestore. ${RULES_HINT}`, { cause: e });
+        throw e;
+      }
+    });
+  }
+  getConfig<T>(yearId: string, id: ConfigId) {
+    return guard(async () => {
+      const s = await getDoc(doc(this.db, 'years', yearId, 'config', id));
+      return s.exists() ? (s.data() as T) : null;
+    });
+  }
+  saveConfig(yearId: string, id: ConfigId, data: object) {
+    return guard(async () => {
+      try {
+        await setDoc(doc(this.db, 'years', yearId, 'config', id), clean(data));
+      } catch (e) {
+        if (isDenied(e)) throw new Error(`Enregistrement refusé par Firestore. ${RULES_HINT}`, { cause: e });
+        throw e;
+      }
     });
   }
   deleteDay(yearId: string, date: string) {
